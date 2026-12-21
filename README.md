@@ -1,16 +1,28 @@
-# Evernight 2.0
+# Evernight
 
-A single-line Starship prompt and matching Ghostty and OpenCode themes for Linux and macOS. [По-русски](README.ru.md)
+[По-русски](README.ru.md) · [Quick start](#quick-start) · [Without Rust](#install-without-rust) · [Recovery](#removal-and-recovery)
 
-![Evernight in Ghostty: branch, failed command and duration](assets/preview.png)
+**Evernight is a dark theme for Ghostty, Starship and OpenCode on Linux and macOS.** The terminal pairs a graphite background with warm text and burgundy prompt segments. OpenCode uses a darker background and muted rose accents for code, Markdown and diffs.
 
-The prompt abbreviates parent directories, highlights root, and shows the host over SSH. Git changes, sync counts and durations from three seconds appear when relevant. A red arrow indicates a failed command.
+Install just the components you use. The `evn` menu shows which files will change and what the installer can restore on removal.
+
+![Starship in Ghostty showing the Git branch, a red arrow after a failed command and the duration of a slow command](assets/preview.png)
+
+## What's included
+
+| Component | What changes |
+| --- | --- |
+| [Ghostty](ghostty/config) | Terminal colors, font, padding and cursor. The background defaults to 85% opacity with blur enabled. |
+| [Starship](starship.toml) | A single-line Bash or Zsh prompt with the current path, Git branch, clock and duration of commands that take at least three seconds. SSH sessions show the hostname. The arrow turns red after a failed command. |
+| [OpenCode V2](opencode/themes/evernight.json) | A terminal UI theme with distinct colors for panels, syntax and Markdown. Diffs highlight additions in green and deletions in rose. |
+
+In Starship, `!2 +1 ?3 ↑1` means two modified files, one staged file, three untracked files and one commit ahead of the upstream branch. Counters disappear when there's nothing to report.
 
 ## Quick start
 
-Install [Starship](https://starship.rs/) for the prompt and [Ghostty](https://ghostty.org/) for the terminal theme. Use [JetBrainsMono Nerd Font Mono](https://www.nerdfonts.com/font-downloads) for the rounded separators. Install these dependencies separately.
+Install the applications you use: [Ghostty](https://ghostty.org/), [Starship](https://starship.rs/) or [OpenCode V2](https://opencode.ai/docs/cli/). Choose [JetBrainsMono Nerd Font Mono](https://www.nerdfonts.com/font-downloads) for the rounded prompt segments and icons. For OpenCode alone, you can go straight to the [Bash installer](#install-without-rust).
 
-For the interactive menu, install Rust and Cargo, then run:
+For the interactive menu, install [Rust and Cargo](https://rustup.rs/), then run:
 
 ```bash
 git clone https://github.com/Gu4rDe/evernight-theme.git
@@ -19,86 +31,123 @@ cargo install --locked --path .
 evn
 ```
 
-Open **Manage theme** (`/manage`). Only Install is available on a fresh system. Once all three components are installed, only Remove is available. With a partial installation, press Tab to switch between Install and Remove.
+Open **Manage theme** (`/manage`). For example, if Ghostty and Starship are already installed, you can add just OpenCode:
 
-Use ↑/↓ to select a row and Space to toggle a component or choose a shell. Review changes with PgUp/PgDn or the mouse wheel. Press Enter, select Yes (←) or No (→), then press Enter again. No is selected by default. Press `y` to confirm immediately or Esc to go back. Restart the terminal and shell. To install without Rust, follow the [script installation](#script-installation) instructions.
+```text
+             [ Install ]  ↔  [ Remove ]
 
-## Evernight CLI
+  ○ Ghostty                          Installed
+  ○ Starship                         Installed
+    └ Shell           —
+❯ ● OpenCode                     Not installed
+    └ Activate      ‹ Yes ›
+```
 
-`evn` and `evernight` accept the same commands. The menu follows your locale (English or Russian). Use ↑/↓ and Enter, or type `/` and press Tab to complete a command. F1 opens help from any screen. Press F1 or Esc to close it. Esc goes back and `q` quits.
+1. Use ↑/↓ to select a row, Space to toggle a component and ←/→ to change its options.
+2. Review the file list. Scroll with PgUp/PgDn or the mouse wheel.
+3. Press Enter, choose Yes and press Enter again. The confirmation defaults to No. In the dialog, `y` applies changes immediately and Esc returns to the list.
 
-`/manage` shows installation status next to Ghostty, Starship and OpenCode. If you see “! Check installation”, run `evn status` for details.
+With a partial installation, Tab switches between Install and Remove. Open a new terminal window after configuring Ghostty or Starship.
 
-![Evernight main menu](assets/cli.png)
+### OpenCode only
+
+To install the theme and select it immediately:
+
+```bash
+evn install --opencode --activate
+```
+
+**Activation is off by default.** Without `--activate`, the installer only adds the theme file. In OpenCode, open `/themes` and select `evernight`. If the new theme hasn't appeared in the list, reopen OpenCode.
+
+The **Activate** option in `/manage` works like `--activate`. The CLI updates `theme.name` in `opencode/cli.json` and records your previous choice in `cli.json.evernight`. The file must be plain JSON without comments. Other settings are preserved, though formatting may change.
+
+### CLI commands
+
+`evn` and `evernight` are interchangeable. **With no component flags, `install` and `uninstall` apply to all three components.** Combine `--ghostty`, `--starship` and `--opencode` to select a subset.
 
 | Command | Action |
 | --- | --- |
+| `evn install --dry-run` | Review the installation plan without writing files. |
+| `evn install --ghostty --starship --shell zsh` | Set up the terminal and Zsh prompt, leaving OpenCode untouched. |
 | `evn settings` or `evn preview` | Edit preferences with a live preview. |
-| `evn install --dry-run` | Review changes without writing configuration files. |
-| `evn install` | Install all three components using saved preferences. |
-| `evn status` | Check all three components. Returns 1 if any check fails. |
-| `evn uninstall` | Restore original files and keep the CLI and preferences. |
+| `evn status` | Check all three components. Exit code `1` means at least one is missing or failed a check. |
+| `evn uninstall --opencode` | Remove the OpenCode theme and restore the previous selection after automatic activation. |
 
-For `install` and `uninstall`, combine `--starship`, `--ghostty` and `--opencode` to select components, use `--shell bash` or `--shell zsh` to override the shell, and `--yes` to skip confirmation. The CLI bundles the Bash installer and theme files. **Installing with the CLI replaces managed symlinks with copies.** To remove the CLI itself, run `cargo uninstall evernight`.
+Starship uses `$SHELL` by default. If you specify `--shell bash` or `--shell zsh`, use the same shell when uninstalling. Pass `--yes` to skip confirmation.
 
-### OpenCode V2
+## Settings and preview
 
-`evn install --opencode` installs the [dark theme](opencode/themes/evernight.json) in `${XDG_CONFIG_HOME:-~/.config}/opencode/themes/evernight.json`. Select `/themes` → `evernight` in OpenCode. Remove it with `evn uninstall --opencode`.
+Open `/settings` in `evn`. Use ←/→ to adjust a value, `r` to reset the draft and `s` to save preferences for the next installation. **Press `a` to save and update installed copies only.** If the installer finds a managed symlink or a locally edited file, it saves your preferences and stops the update.
 
-To select the theme automatically, enable **Activate** in `/manage` or run `evn install --opencode --activate`. The CLI updates `theme.name` in `opencode/cli.json` (plain JSON without comments) and records the previous choice in `cli.json.evernight`. Use `evn uninstall --opencode` to restore that choice if `evernight` is still selected. Other settings are preserved; JSON formatting may change.
+- **Ghostty:** adjust font size, opacity, blur, padding, cursor shape and blinking.
+- **Starship:** choose which segments to show and when command durations appear. The path can use the classic format, show the last two directories (`…/dotfiles/linux`), start at the Git root (`dotfiles/linux`) or stay hidden.
+- **Menu:** choose English or Russian and HD or Pixel Art animation. Press F1 for help or Esc to go back. When you leave settings with unsaved changes, you can save or discard them.
 
-`./install.sh --opencode` installs only the theme file. Select it manually via `/themes`.
+<details>
+<summary>Animation and terminal support</summary>
 
-### Settings and animation
+The original speed is 10 FPS in the menu and 2 FPS in settings. Drag the slider or use ←/→ to set a shared rate of 1–10 FPS.
 
-Use ←/→ to change a value. Press `r` to reset the draft to defaults. Press `s` to save to `$XDG_CONFIG_HOME/evernight/config.toml` (default `~/.config/evernight/config.toml`).
+Ghostty and Kitty support scaling and frame caching when they report window dimensions in pixels. Scaling defaults to Auto, with Pixel Perfect on and smoothing off. Maximum scale is 6× in the menu and 2× in settings. Other terminals, tmux and screen use half-block characters.
 
-If you have unsaved changes, Esc asks whether to save them. Select Save or Discard with ←/→ and press Enter, or click a button. Press Esc again to continue editing.
+Both animations are bundled with the CLI. The HD frames were upscaled from 128 to 512 pixels using Real-ESRGAN `realesrgan-x4plus-anime`.
 
-**Press `a` to save and apply.** This updates installed copies only. If nothing is installed, the preferences are saved for the first installation. If a managed file is a symlink or has local edits, your preferences are saved and the update stops before replacing it.
+</details>
 
-Under **Starship → Path style**, choose Classic (default), Short (last two directories, `…/dotfiles/linux`), Git root (`dotfiles/linux`, current directory outside repositories), or Hidden. The preview updates immediately.
+## Install without Rust
 
-Under **Graphics**, choose HD (default) or Pixel Art for the menu. Both animations are bundled. The HD frames were upscaled from 128 to 512 pixels with Real-ESRGAN `realesrgan-x4plus-anime`.
-
-- **FPS:** click or drag the slider, or use ←/→. Original plays at 10 FPS in the menu and 2 FPS in settings. A manual value of 1–10 FPS applies to both.
-- **Scale:** Auto by default, with Pixel Perfect on and smoothing off. Frames scale up to 6× in the menu and 2× in settings, shrinking proportionally to fit small windows.
-- **Terminal support:** pixel placement and frame caching require Ghostty or Kitty reporting pixel dimensions. Other terminals, tmux and screen use half-blocks without scaling or filtering controls.
-
-## Script installation
-
-The scripts use the repository defaults and ignore saved CLI preferences. If you already cloned the repository, start with `./install.sh --dry-run` in its root.
+The Bash scripts use the files in this repository and ignore saved `evn` preferences. For example, to install OpenCode alone:
 
 ```bash
 git clone https://github.com/Gu4rDe/evernight-theme.git
 cd evernight-theme
-./install.sh --dry-run
-./install.sh
-./install.sh --check
+./install.sh --opencode --dry-run
+./install.sh --opencode
+./install.sh --opencode --check
 ```
 
-Restart the terminal and shell. `./install.sh` replaces the old platform scripts. It copies all three components by default. Re-run after updating the checkout.
+Select `evernight` via `/themes` in OpenCode. To install all three components, run `./install.sh` without component flags. To remove them, run `./uninstall.sh` with the same component selection.
 
 | Option | Effect |
 | --- | --- |
-| `--starship`, `--ghostty`, `--opencode` | Select components for install, check or removal. |
-| `--shell=bash` or `--shell=zsh` | Override `$SHELL`. Use the same shell when uninstalling. |
-| `--symlink` | Link configs to this checkout. Keep it in place; editing a linked config changes the source. |
+| `--ghostty`, `--starship`, `--opencode` | Select components for installation, checks or removal. |
+| `--shell=bash`, `--shell=zsh` | Specify the shell for Starship. |
 | `--dry-run` | Preview installation or removal. |
-| `--check` | Compare installed files with this checkout and check shell initialization. |
+| `--check` | Compare selected files with this checkout and verify shell initialization if Starship is selected. |
+| `--symlink` | Link to the repository files instead of copying them. Keep the checkout in place; editing a linked file changes the source. |
 
-## Files and recovery
+## Updating
 
-Under `${XDG_CONFIG_HOME:-~/.config}` the installer manages `starship.toml`, `ghostty/themes/Evernight` and `ghostty/config.ghostty` if present, otherwise `ghostty/config`. When both Ghostty files exist, the older `config` remains in place and may affect the result. The shell block goes into `~/.bashrc` (override: `BASHRC`) or `${ZDOTDIR:-~}/.zshrc`. An existing identical init line stays untouched.
+Run `git pull --ff-only` in the repository. If you use the CLI, rebuild it with `cargo install --locked --path .` because the theme files are bundled in the executable. Then open `evn settings` and press `a` to update installed copies.
 
-Run `./uninstall.sh` to restore originals. `--yes` skips confirmation. Only files managed by this installer are restored. Empty directories can remain. Old timestamped backups stay untouched.
+If you used the scripts, rerun `./install.sh` with your original flags. Include `--symlink` to keep links. **Installing with `evn install` replaces managed symlinks with copies.**
 
-Each managed file has a private sibling directory ending in `.evernight`. Keep it until removal. If a managed copy changes, save your edits elsewhere, compare it with `installed` in that directory and restore the installed version before retrying. The previous file, if any, is `original`. Symlinks are backed up as links; the installer refuses to edit a symlinked shell startup file.
+## Removal and recovery
+
+Preview the changes with `evn uninstall --dry-run`. Then run `evn uninstall` or specify a component. If the CLI activated OpenCode, use `evn uninstall --opencode` to restore your previous theme. If you have since switched away from `evernight`, your new choice stays active.
+
+Removing the theme keeps the CLI and its preferences. To remove the Cargo-installed utility itself, run `cargo uninstall evernight` after restoring your files.
+
+### File locations
+
+Paths below are relative to `$XDG_CONFIG_HOME` (default `~/.config`).
+
+| Component | Files |
+| --- | --- |
+| Evernight | `evernight/config.toml` stores CLI preferences. |
+| Ghostty | `ghostty/themes/Evernight` and `ghostty/config.ghostty` if present, otherwise `ghostty/config`. If both exist, the older `config` may still affect the result. |
+| Starship | `starship.toml`. The shell initialization block goes into `~/.bashrc` (override with `BASHRC`) or `${ZDOTDIR:-~}/.zshrc`. |
+| OpenCode | `opencode/themes/evernight.json`. Automatic activation also uses `opencode/cli.json` and `opencode/cli.json.evernight`. |
+
+The installer saves original files and symlinks in adjacent directories ending in `.evernight`. Keep these directories until removal. An existing identical shell initialization line stays in place. The installer refuses to edit a symlinked shell startup file.
+
+If `/manage` shows **“! Check installation”**, run `evn status`. For a locally edited copy, save your changes elsewhere, compare the file with `installed` in its `.evernight` directory and restore the installed version before retrying. The `original` entry holds the file that was there before installation, if any.
 
 ## Palette
 
-| Background | Text | Rose | Scarlet | Burgundy |
-| --- | --- | --- | --- | --- |
-| `#1C1C20` | `#FDE1D3` | `#EB8EAA` | `#C42332` | `#8F1D2D` |
+| Interface | Background | Text | Rose accent |
+| --- | --- | --- | --- |
+| [Ghostty](ghostty/themes/Evernight) and [Starship](starship.toml) | `#1C1C20` | `#FDE1D3` | `#EB8EAA` |
+| [OpenCode](opencode/themes/evernight.json) | `#0D0C11` | `#C1B3AF` | `#C18599` |
 
-[Changelog](CHANGELOG.md) · [ANSI colors](ghostty/themes/Evernight) · [Prompt](starship.toml) · [Local checks](README_AI.md) · [MIT](LICENSE)
+[Changelog](CHANGELOG.md) · [Local checks](README_AI.md) · [MIT license](LICENSE)
