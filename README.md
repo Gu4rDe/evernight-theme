@@ -6,7 +6,40 @@ A single-line Starship prompt and matching Ghostty theme for Bash and Zsh on Lin
 
 The prompt abbreviates parent directories, highlights root, and shows the host over SSH. Git changes, sync counts and durations from three seconds appear when relevant. A red arrow indicates a failed command.
 
-## Install
+## Evernight CLI
+
+In `evn settings`, click the FPS track or drag the slider with the left mouse button. You can also use ← →. Press `s` to save.
+
+Choose HD (default) or the original Pixel Art in Graphics → Menu style. The HD frames were upscaled from 128 to 512 pixels with Real-ESRGAN `realesrgan-x4plus-anime`. Both animations are bundled. Press `s` to save, then Esc to view the menu. Scale wraps between Auto and 6×. The FPS slider starts at Original, followed by 1 through 10.
+
+Open `evn settings` to adjust Graphics. Defaults: Pixel Perfect on, automatic scale, smoothing off, original playback speed (10 FPS on the home screen and 2 FPS in settings). You can override playback at 1–10 FPS. Scale limits enlargement to at most 6× on the home screen and 2× in settings. Oversized frames shrink to fit while preserving aspect ratio.
+
+Pixel placement and frame caching require Ghostty or Kitty reporting window dimensions in pixels. Other terminals, tmux and screen use a half-block fallback without scale or filtering controls.
+
+`evn` is shorthand for `evernight` and accepts the same arguments, e.g. `evn settings`.
+
+![Interactive menu with an animated pixel character](assets/cli.png)
+
+With Rust and Cargo installed, build from the checkout:
+
+```bash
+cargo install --locked --path .
+evernight
+```
+
+Use ↑/↓ and Enter or type `/` and Tab to complete a command. Esc goes back, `q` exits. The interface follows your locale (English or Russian). In `/settings` use ←/→ to change values, `r` to reset the draft and `s` to save to `$XDG_CONFIG_HOME/evernight/config.toml` (default `~/.config/evernight/config.toml`). The sample prompt and Ghostty values below the settings update as you edit. `evn preview` opens the same screen.
+
+The binary embeds the Bash installer and theme files. CLI installation uses copies, replacing existing managed links. The scripts below use repository defaults. `evernight uninstall` restores managed files and keeps the CLI and preferences. To remove a Cargo installation use `cargo uninstall evernight`.
+
+```bash
+evernight install --dry-run
+evernight install --ghostty
+evernight status
+evernight uninstall
+cargo test --locked
+```
+
+## Script installation
 
 Install [Starship](https://starship.rs/) for the prompt and [Ghostty](https://ghostty.org/) for the terminal theme. Use [JetBrainsMono Nerd Font Mono](https://www.nerdfonts.com/font-downloads) for the rounded separators. The scripts do not install dependencies.
 

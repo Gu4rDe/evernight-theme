@@ -1,3 +1,5 @@
+/target/
+
 # Local installer backups
 *.backup-*
 *.bak
