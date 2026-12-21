@@ -1,110 +1,45 @@
-# Evernight dotfiles
+# Evernight
 
-Minimal configuration for the Starship prompt and Ghostty on Linux and macOS.
+A single-line Starship prompt and matching Ghostty theme for Bash and Zsh on Linux and macOS. [По-русски](README.ru.md)
 
-[Русская версия](README.ru.md) · [AI-readable reference](README_AI.md)
+![Evernight in Ghostty: branch, failed command and duration](assets/preview.png)
 
-## Requirements
+The prompt abbreviates parent directories, highlights root, and shows the host over SSH. Git changes and sync counts, nonzero exit codes and durations from three seconds appear when relevant.
 
-- Linux and Bash
-- macOS and zsh
-- [Starship](https://starship.rs/)
-- Ghostty, if it is your terminal (optional for users of another terminal)
-- JetBrainsMono Nerd Font, or another Nerd Font with Powerline symbols
+## Install
 
-The font is needed for the capsule edges and other symbols to render correctly.
-
-The prompt adds one empty line between commands and prompts. This spacing keeps
-successive capsule rows visually separate in terminals that render short
-commands too tightly.
-
-## Install from scratch
-
-Clone the repository, install Starship if needed, then run the installer:
+Install [Starship](https://starship.rs/) for the prompt and [Ghostty](https://ghostty.org/) for the terminal theme. Use [JetBrainsMono Nerd Font Mono](https://www.nerdfonts.com/font-downloads) for the rounded separators. The scripts do not install dependencies.
 
 ```bash
-git clone <repository-url> ~/Dev/dotfiles
-cd ~/Dev/dotfiles
-bash linux/install.sh
-source ~/.bashrc
+git clone https://github.com/Gu4rDe/evernight-theme.git
+cd evernight-theme
+./install.sh --dry-run
+./install.sh
+./install.sh --check
 ```
 
-The installer checks that it is running on Linux and that Starship is available. It does not use `sudo` or install system packages. Existing `~/.config/starship.toml`, `~/.config/ghostty/config`, and `.bashrc` are preserved; configuration files receive timestamped backups before replacement. Running it again is safe and does not duplicate the Bash initialization line.
+Restart the terminal and shell. `./install.sh` replaces the old platform scripts. It copies both components by default. Re-run after updating the checkout.
 
-If Starship is missing, install it manually:
+| Option | Effect |
+| --- | --- |
+| `--starship` or `--ghostty` | Select one component for install, check or removal. |
+| `--shell=bash` or `--shell=zsh` | Override `$SHELL`. Use the same shell when uninstalling. |
+| `--symlink` | Link configs to this checkout. Keep it in place; editing a linked config changes the source. |
+| `--dry-run` | Preview installation or removal. |
+| `--check` | Compare installed files with this checkout and check shell initialization. |
 
-```bash
-# Debian/Ubuntu
-curl -sS https://starship.rs/install.sh | sh
+## Files and recovery
 
-# Fedora
-sudo dnf install starship
+Under `${XDG_CONFIG_HOME:-~/.config}` the installer manages `starship.toml`, `ghostty/themes/Evernight` and `ghostty/config.ghostty` if present, otherwise `ghostty/config`. When both Ghostty files exist, the older `config` remains in place and may affect the result. The shell block goes into `~/.bashrc` (override: `BASHRC`) or `${ZDOTDIR:-~}/.zshrc`. An existing identical init line stays untouched.
 
-# Arch Linux
-sudo pacman -S starship
-```
+Run `./uninstall.sh` to restore originals. `--yes` skips confirmation. Only files managed by this installer are restored. Empty directories can remain. Old timestamped backups stay untouched.
 
-Install JetBrainsMono Nerd Font manually:
+Each managed file has a private sibling directory ending in `.evernight`. Keep it until removal. If a managed copy changes, save your edits elsewhere, compare it with `installed` in that directory and restore the installed version before retrying. The previous file, if any, is `original`. Symlinks are backed up as links; the installer refuses to edit a symlinked shell startup file.
 
-```bash
-mkdir -p ~/.local/share/fonts/JetBrainsMonoNerdFont
-curl -fL https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip \
-  -o /tmp/JetBrainsMono.zip
-unzip -o /tmp/JetBrainsMono.zip -d ~/.local/share/fonts/JetBrainsMonoNerdFont
-fc-cache -f
-```
+## Palette
 
-In Ghostty, select `JetBrainsMono Nerd Font Mono` if it is not selected automatically. Users of another terminal can install the Starship configuration and ignore `ghostty/config`.
+| Background | Text | Rose | Scarlet | Burgundy |
+| --- | --- | --- | --- | --- |
+| `#1C1C20` | `#FDE1D3` | `#EB8EAA` | `#C42332` | `#8F1D2D` |
 
-## macOS installation
-
-The macOS installer configures Starship for zsh and places the Ghostty configuration in `~/.config/ghostty/config`.
-
-Install Starship with Homebrew, then run the installer:
-
-```bash
-brew install starship
-cd ~/Dev/dotfiles
-bash macos/install-macos.sh
-source ~/.zshrc
-```
-
-Alternatively, let the installer install Starship through Homebrew:
-
-```bash
-bash macos/install-macos.sh --install-starship
-```
-
-The script does not install Ghostty or fonts. Install JetBrainsMono Nerd Font separately and select `JetBrainsMono Nerd Font Mono` in Ghostty. Existing `~/.config/starship.toml`, `~/.config/ghostty/config`, and `~/.zshrc` receive timestamped backups before replacement. Running the installer again does not duplicate the zsh initialization line.
-
-Check the result in a new zsh session with:
-
-```bash
-exec zsh
-true
-false
-```
-
-## Removal
-
-To remove the Linux installation:
-
-```bash
-bash linux/uninstall.sh --yes
-```
-
-To remove the macOS installation:
-
-```bash
-bash macos/uninstall-macos.sh --yes
-```
-
-These commands remove the Starship/Ghostty configuration files and the Starship initialization line, while keeping timestamped backups. For complete removal including backups, add `--purge-backups`:
-
-```bash
-# Linux
-bash linux/uninstall.sh --purge-backups --yes
-
-# macOS
-bash macos/uninstall-macos.sh --purge-backups --yes
-```
+[ANSI colors](ghostty/themes/Evernight) · [Prompt](starship.toml) · [Local checks](README_AI.md) · [MIT](LICENSE)
