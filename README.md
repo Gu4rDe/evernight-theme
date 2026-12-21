@@ -1,4 +1,4 @@
-# Evernight
+# Evernight 2.0
 
 A single-line Starship prompt and matching Ghostty theme for Bash and Zsh on Linux and macOS. [По-русски](README.ru.md)
 
@@ -6,42 +6,50 @@ A single-line Starship prompt and matching Ghostty theme for Bash and Zsh on Lin
 
 The prompt abbreviates parent directories, highlights root, and shows the host over SSH. Git changes, sync counts and durations from three seconds appear when relevant. A red arrow indicates a failed command.
 
+## Quick start
+
+Install [Starship](https://starship.rs/) for the prompt and [Ghostty](https://ghostty.org/) for the terminal theme. Use [JetBrainsMono Nerd Font Mono](https://www.nerdfonts.com/font-downloads) for the rounded separators. Install these dependencies separately.
+
+For the interactive menu, install Rust and Cargo, then run:
+
+```bash
+git clone https://github.com/Gu4rDe/evernight-theme.git
+cd evernight-theme
+cargo install --locked --path .
+evn
+```
+
+Choose **Install theme**, review the proposed changes and press `y` to confirm. Restart the terminal and shell. To use the default theme without Rust, follow the [script installation](#script-installation) instructions.
+
 ## Evernight CLI
 
-In `evn settings`, click the FPS track or drag the slider with the left mouse button. You can also use ← →. Press `s` to save.
+`evn` and `evernight` accept the same commands. The menu follows your locale (English or Russian). Use ↑/↓ and Enter, or type `/` and press Tab to complete a command. Esc goes back and `q` quits.
 
-Choose HD (default) or the original Pixel Art in Graphics → Menu style. The HD frames were upscaled from 128 to 512 pixels with Real-ESRGAN `realesrgan-x4plus-anime`. Both animations are bundled. Press `s` to save, then Esc to view the menu. Scale wraps between Auto and 6×. The FPS slider starts at Original, followed by 1 through 10.
+![Evernight main menu](assets/cli.png)
 
-Open `evn settings` to adjust Graphics. Defaults: Pixel Perfect on, automatic scale, smoothing off, original playback speed (10 FPS on the home screen and 2 FPS in settings). You can override playback at 1–10 FPS. Scale limits enlargement to at most 6× on the home screen and 2× in settings. Oversized frames shrink to fit while preserving aspect ratio.
+| Command | Action |
+| --- | --- |
+| `evn settings` or `evn preview` | Edit preferences with a live preview. |
+| `evn install --dry-run` | Review changes without writing configuration files. |
+| `evn install` | Apply saved preferences to both components. |
+| `evn status` | Check both components against saved preferences. Returns 1 if either check fails. |
+| `evn uninstall` | Restore original files and keep the CLI and preferences. |
 
-Pixel placement and frame caching require Ghostty or Kitty reporting window dimensions in pixels. Other terminals, tmux and screen use a half-block fallback without scale or filtering controls.
+For `install` and `uninstall`, use `--starship` or `--ghostty` to select one component, `--shell bash` or `--shell zsh` to override the shell, and `--yes` to skip confirmation. The CLI bundles the Bash installer and theme files. **Installing with the CLI replaces managed symlinks with copies.** To remove the CLI itself, run `cargo uninstall evernight`.
 
-`evn` is shorthand for `evernight` and accepts the same arguments, e.g. `evn settings`.
+### Settings and animation
 
-![Interactive menu with an animated pixel character](assets/cli.png)
+Use ←/→ to change a value. Press `r` to reset the draft to defaults or Esc to discard unsaved changes. Press `s` to save to `$XDG_CONFIG_HOME/evernight/config.toml` (default `~/.config/evernight/config.toml`). **To apply changes to Starship and Ghostty**, return to the menu with Esc, choose `/install`, then restart the terminal and shell.
 
-With Rust and Cargo installed, build from the checkout:
+Under **Graphics**, choose HD (default) or Pixel Art for the menu. Both animations are bundled. The HD frames were upscaled from 128 to 512 pixels with Real-ESRGAN `realesrgan-x4plus-anime`.
 
-```bash
-cargo install --locked --path .
-evernight
-```
-
-Use ↑/↓ and Enter or type `/` and Tab to complete a command. Esc goes back, `q` exits. The interface follows your locale (English or Russian). In `/settings` use ←/→ to change values, `r` to reset the draft and `s` to save to `$XDG_CONFIG_HOME/evernight/config.toml` (default `~/.config/evernight/config.toml`). The sample prompt and Ghostty values below the settings update as you edit. `evn preview` opens the same screen.
-
-The binary embeds the Bash installer and theme files. CLI installation uses copies, replacing existing managed links. The scripts below use repository defaults. `evernight uninstall` restores managed files and keeps the CLI and preferences. To remove a Cargo installation use `cargo uninstall evernight`.
-
-```bash
-evernight install --dry-run
-evernight install --ghostty
-evernight status
-evernight uninstall
-cargo test --locked
-```
+- **FPS:** click or drag the slider, or use ←/→. Original plays at 10 FPS in the menu and 2 FPS in settings. A manual value of 1–10 FPS applies to both.
+- **Scale:** Auto by default, with Pixel Perfect on and smoothing off. Frames scale up to 6× in the menu and 2× in settings, shrinking proportionally to fit small windows.
+- **Terminal support:** pixel placement and frame caching require Ghostty or Kitty reporting pixel dimensions. Other terminals, tmux and screen use half-blocks without scaling or filtering controls.
 
 ## Script installation
 
-Install [Starship](https://starship.rs/) for the prompt and [Ghostty](https://ghostty.org/) for the terminal theme. Use [JetBrainsMono Nerd Font Mono](https://www.nerdfonts.com/font-downloads) for the rounded separators. The scripts do not install dependencies.
+The scripts use the repository defaults and ignore saved CLI preferences. If you already cloned the repository, start with `./install.sh --dry-run` in its root.
 
 ```bash
 git clone https://github.com/Gu4rDe/evernight-theme.git
@@ -75,4 +83,4 @@ Each managed file has a private sibling directory ending in `.evernight`. Keep i
 | --- | --- | --- | --- | --- |
 | `#1C1C20` | `#FDE1D3` | `#EB8EAA` | `#C42332` | `#8F1D2D` |
 
-[ANSI colors](ghostty/themes/Evernight) · [Prompt](starship.toml) · [Local checks](README_AI.md) · [MIT](LICENSE)
+[Changelog](CHANGELOG.md) · [ANSI colors](ghostty/themes/Evernight) · [Prompt](starship.toml) · [Local checks](README_AI.md) · [MIT](LICENSE)
