@@ -9,7 +9,17 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempDir};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PathStyle {
+    #[default]
+    Classic,
+    Short,
+    GitRoot,
+    Hidden,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub ru: bool,
@@ -26,6 +36,7 @@ pub struct Config {
     pub cursor: u8,
     pub blink: bool,
     pub user: bool,
+    pub path_style: PathStyle,
     pub branch: bool,
     pub git: bool,
     pub time: bool,
@@ -54,6 +65,7 @@ impl Default for Config {
             cursor: 0,
             blink: true,
             user: true,
+            path_style: PathStyle::Classic,
             branch: true,
             git: true,
             time: true,
@@ -102,6 +114,43 @@ impl Config {
             "min_time = 3000",
             &format!("min_time = {}000", self.seconds),
         );
+        match self.path_style {
+            PathStyle::Classic => {}
+            PathStyle::Short => {
+                s = s
+                    .replace("truncation_length = 3", "truncation_length = 2")
+                    .replace("truncate_to_repo = true", "truncate_to_repo = false")
+                    .replace(
+                        "fish_style_pwd_dir_length = 1",
+                        "fish_style_pwd_dir_length = 0",
+                    );
+            }
+            PathStyle::GitRoot => {
+                // Starship's directory truncation limit also applies inside repositories.
+                s = s.replacen("$directory", "${custom.git_path}", 1);
+                s.push_str(
+                    r#"
+[custom.git_path]
+when = true
+shell = ["sh"]
+style = "bg:dir fg:fg bold"
+format = "[\uE0B6](fg:dir)[$output]($style)[\uE0B4](fg:dir)"
+command = '''
+here=$(pwd -P)
+if root=$(git rev-parse --show-toplevel 2>/dev/null); then
+    printf '%s' "${root##*/}${here#"$root"}"
+elif [ "$PWD" = "$HOME" ]; then
+    printf '~'
+else
+    name=${PWD##*/}
+    printf '%s' "${name:-/}"
+fi
+'''
+"#,
+                );
+            }
+            PathStyle::Hidden => s = s.replacen(" $directory", "", 1),
+        }
         for (enabled, token) in [
             (self.user, "$username"),
             (self.branch, "$git_branch"),
@@ -142,6 +191,11 @@ impl Config {
         let root = tmp.path();
         fs::create_dir_all(root.join("ghostty/themes"))?;
         fs::create_dir(root.join("scripts"))?;
+        fs::create_dir_all(root.join("opencode/themes"))?;
+        fs::write(
+            root.join("opencode/themes/evernight.json"),
+            include_bytes!("../opencode/themes/evernight.json"),
+        )?;
         fs::write(
             root.join("scripts/manage.sh"),
             include_bytes!("../scripts/manage.sh"),
@@ -154,17 +208,70 @@ impl Config {
         fs::write(root.join("starship.toml"), self.prompt())?;
         Ok(tmp)
     }
+    pub fn inventory(&self) -> Result<Inventory> {
+        let data = self.run_installer("inventory", &Options::default(), true, false)?;
+        let has = |name: &str| data.lines().any(|line| line == name);
+        Ok(Inventory {
+            ghostty: has("ghostty"),
+            opencode: has("opencode"),
+            starship: has("starship") || has("bash") || has("zsh"),
+            bash: has("bash"),
+            zsh: has("zsh"),
+        })
+    }
+    pub fn update_installed(&self) -> Result<bool> {
+        let installed = self.inventory()?;
+        if !installed.ghostty && !installed.starship && !installed.opencode {
+            return Ok(false);
+        }
+        self.run_installer("update", &Options::default(), false, false)?;
+        Ok(true)
+    }
     pub fn manage(&self, remove: bool, opts: &Options, dry: bool) -> Result<String> {
+        self.run_installer(
+            if remove { "uninstall" } else { "install" },
+            opts,
+            dry,
+            false,
+        )
+    }
+    pub fn plan(&self, remove: bool, opts: &Options) -> Result<String> {
+        self.run_installer(
+            if remove { "uninstall" } else { "install" },
+            opts,
+            true,
+            true,
+        )
+    }
+    fn run_installer(&self, action: &str, opts: &Options, dry: bool, plan: bool) -> Result<String> {
+        let opencode = opts.opencode || (!opts.ghostty && !opts.starship);
+        let remove = action == "uninstall";
+        ensure!(
+            !opts.activate || (opencode && action == "install"),
+            "--activate requires an OpenCode installation"
+        );
+        let cli = crate::config_home()?.join("opencode/cli.json");
+        let select = opencode && (remove || opts.activate);
+        let change = if select {
+            crate::opencode::selection(&cli, remove, false)?
+        } else {
+            None
+        };
         let tmp = self.bundle()?;
         let mut cmd = Command::new("bash");
+        cmd.env("EVERNIGHT_CLI", "1");
+        cmd.env("EVERNIGHT_PLAN", if plan { "1" } else { "0" });
         cmd.arg(tmp.path().join("scripts/manage.sh"))
-            .arg(if remove { "uninstall" } else { "install" })
+            .arg(action)
             .arg("--yes");
         if opts.starship {
             cmd.arg("--starship");
         }
         if opts.ghostty {
             cmd.arg("--ghostty");
+        }
+        if opts.opencode {
+            cmd.arg("--opencode");
         }
         if let Some(s) = &opts.shell {
             cmd.arg(format!("--shell={s}"));
@@ -173,19 +280,56 @@ impl Config {
             cmd.arg("--dry-run");
         }
         let result = cmd.output()?;
-        let message = output(&result);
+        if plan {
+            ensure!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr).trim()
+            );
+            let mut records = String::from_utf8(result.stdout)?;
+            if let Some(kind) = change {
+                records.push_str(&format!("{kind}\t{}\0", cli.display()));
+            }
+            return Ok(records);
+        }
+        let mut message = output(&result);
         ensure!(result.status.success(), "{message}");
+        if select && !dry {
+            crate::opencode::selection(&cli, remove, true)?;
+        }
+        if let Some(kind) = change {
+            message.push_str(&format!("\n{kind} OpenCode: {}", cli.display()));
+        } else if opencode && action == "install" && !opts.activate && !dry {
+            message.push_str("\nOpenCode: /themes → evernight");
+        }
         Ok(message)
     }
-    pub fn status(&self) -> Result<(bool, String)> {
+    pub fn checks(&self, shell: Option<&str>) -> Result<[Output; 3]> {
         let tmp = self.bundle()?;
+        let check = |flag: &str| {
+            let mut cmd = Command::new("bash");
+            cmd.arg(tmp.path().join("scripts/manage.sh"))
+                .args(["install", flag, "--check"]);
+            if let Some(shell) = shell {
+                cmd.arg(format!("--shell={shell}"));
+            }
+            cmd.output()
+        };
+        Ok([
+            check("--ghostty")?,
+            check("--starship")?,
+            check("--opencode")?,
+        ])
+    }
+    pub fn status(&self) -> Result<(bool, String)> {
+        let [ghostty, starship, opencode] = self.checks(None)?;
         let mut ok = true;
         let mut text = String::new();
-        for (name, flag) in [("Starship", "--starship"), ("Ghostty", "--ghostty")] {
-            let result = Command::new("bash")
-                .arg(tmp.path().join("scripts/manage.sh"))
-                .args(["install", flag, "--check"])
-                .output()?;
+        for (name, result) in [
+            ("Starship", starship),
+            ("Ghostty", ghostty),
+            ("OpenCode", opencode),
+        ] {
             let success = result.status.success();
             ok &= success;
             text.push_str(&format!(
@@ -196,6 +340,14 @@ impl Config {
         }
         Ok((ok, text))
     }
+}
+#[derive(Default, Clone, Copy, PartialEq)]
+pub struct Inventory {
+    pub opencode: bool,
+    pub ghostty: bool,
+    pub starship: bool,
+    pub bash: bool,
+    pub zsh: bool,
 }
 fn output(result: &Output) -> String {
     format!(
@@ -214,6 +366,32 @@ mod tests {
         let cfg = Config::default();
         assert_eq!(cfg.prompt(), include_str!("../starship.toml"));
         assert_eq!(cfg.terminal(), include_str!("../ghostty/config"));
+    }
+    #[test]
+    fn path_styles() {
+        let mut cfg: Config = toml::from_str("user = false").unwrap();
+        assert_eq!(cfg.path_style, PathStyle::Classic);
+        cfg.path_style = PathStyle::Short;
+        let doc: toml::Value = toml::from_str(&cfg.prompt()).unwrap();
+        assert_eq!(doc["directory"]["truncation_length"].as_integer(), Some(2));
+        assert_eq!(
+            doc["directory"]["fish_style_pwd_dir_length"].as_integer(),
+            Some(0)
+        );
+        assert_eq!(doc["directory"]["truncate_to_repo"].as_bool(), Some(false));
+        cfg.path_style = PathStyle::GitRoot;
+        let doc: toml::Value = toml::from_str(&cfg.prompt()).unwrap();
+        assert!(doc["format"]
+            .as_str()
+            .unwrap()
+            .contains("${custom.git_path}"));
+        assert!(doc["custom"]["git_path"]["command"].is_str());
+        cfg.path_style = PathStyle::Hidden;
+        let doc: toml::Value = toml::from_str(&cfg.prompt()).unwrap();
+        assert_eq!(
+            doc["format"].as_str(),
+            Some("$hostname$git_branch$git_status$cmd_duration $time $character")
+        );
     }
     #[test]
     fn preferences() {

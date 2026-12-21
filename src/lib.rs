@@ -5,12 +5,13 @@ use std::{
     path::PathBuf,
 };
 mod graphics;
+mod opencode;
 mod portrait;
 mod theme;
 mod ui;
 
 #[derive(Parser)]
-#[command(version, about = "Evernight · Ghostty & Starship")]
+#[command(version, about = "Evernight · Ghostty, Starship & OpenCode")]
 struct Cli {
     #[command(subcommand)]
     command: Option<Action>,
@@ -32,10 +33,15 @@ enum Action {
 
 #[derive(clap::Args, Default)]
 struct Options {
-    #[arg(long, conflicts_with = "ghostty")]
+    #[arg(long)]
     starship: bool,
     #[arg(long)]
     ghostty: bool,
+    #[arg(long)]
+    opencode: bool,
+    /// Select Evernight in OpenCode during installation
+    #[arg(long)]
+    activate: bool,
     #[arg(long)]
     dry_run: bool,
     #[arg(long, short)]
@@ -44,14 +50,18 @@ struct Options {
     shell: Option<String>,
 }
 
-pub fn run() -> Result<()> {
-    let action = Cli::parse().command;
+fn config_home() -> Result<PathBuf> {
     let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
         Some(path) => PathBuf::from(path),
         None => PathBuf::from(std::env::var("HOME")?).join(".config"),
     };
     ensure!(base.is_absolute(), "Expected absolute config directory");
-    let path = base.join("evernight/config.toml");
+    Ok(base)
+}
+
+pub fn run() -> Result<()> {
+    let action = Cli::parse().command;
+    let path = config_home()?.join("evernight/config.toml");
     let cfg = theme::Config::load(&path)?;
     let remove = matches!(action, Some(Action::Uninstall(_)));
     match action {

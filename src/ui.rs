@@ -1,6 +1,6 @@
 use crate::{
-    theme::{Config, CURSORS},
-    Action, Options,
+    theme::{Config, PathStyle, CURSORS},
+    Action,
 };
 use anyhow::Result;
 use crossterm::event::{
@@ -11,19 +11,27 @@ use ratatui::{
     layout::Rect,
     style::{Color, Stylize},
     text::Line,
-    widgets::{Paragraph, Wrap},
+    widgets::{Block, Clear, Paragraph, Wrap},
     Frame,
 };
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+mod manage;
+use manage::Manage;
 
 const ROSE: Color = Color::Rgb(235, 142, 170);
 const CREAM: Color = Color::Rgb(253, 225, 211);
 const DIM: Color = Color::Rgb(171, 148, 156);
 const RED: Color = Color::Rgb(143, 29, 45);
-const FIELD_COUNT: usize = 19;
+const FIELD_COUNT: usize = 20;
+const PATH_STYLES: [PathStyle; 4] = [
+    PathStyle::Classic,
+    PathStyle::Short,
+    PathStyle::GitRoot,
+    PathStyle::Hidden,
+];
 const GROUPS: [usize; 4] = [0, 1, 7, 13];
 const SLIDE: Duration = Duration::from_millis(180);
 const FPS_LEFT: u16 = 15;
@@ -55,12 +63,9 @@ impl Slider {
         Some(((10 * x + span / 2) / span) as u8)
     }
 }
-const MENU: [(&str, &str, &str); 5] = [
-    ("install", "Установить тему", "Install theme"),
+const MENU: [(&str, &str, &str); 2] = [
+    ("manage", "Управление темой", "Manage theme"),
     ("settings", "Настроить оформление", "Edit preferences"),
-    ("status", "Проверить установку", "Check installation"),
-    ("uninstall", "Восстановить файлы", "Restore originals"),
-    ("help", "Справка", "Help"),
 ];
 
 #[derive(PartialEq, Clone, Copy)]
@@ -68,9 +73,11 @@ enum Page {
     Home,
     Settings,
     Info,
-    Confirm(bool),
+    Manage,
 }
 struct App {
+    help: bool,
+    exit_choice: Option<ExitChoice>,
     cfg: Config,
     saved: Config,
     path: PathBuf,
@@ -82,6 +89,7 @@ struct App {
     scroll: u16,
     saved_at: Option<Instant>,
     fps_motion: Option<(Instant, f32)>,
+    manage: Manage,
 }
 
 pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
@@ -90,6 +98,8 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
         _ => Page::Home,
     };
     let mut app = App {
+        help: false,
+        exit_choice: None,
         saved: cfg.clone(),
         cfg,
         path,
@@ -101,6 +111,7 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
         scroll: 0,
         saved_at: None,
         fps_motion: None,
+        manage: Manage::default(),
     };
     let mut portrait = crate::portrait::Portrait::load()?;
     let mut term = ratatui::try_init()?;
@@ -109,7 +120,7 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
     let mut slider = Slider::default();
     let result = (|| -> Result<()> {
         loop {
-            if capture != (app.page == Page::Settings) {
+            if capture != matches!(app.page, Page::Settings | Page::Manage) {
                 if capture {
                     crossterm::execute!(std::io::stdout(), DisableMouseCapture)?;
                 } else {
@@ -123,7 +134,8 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
             {
                 app.saved_at = None;
             }
-            let animate = app.cfg.animation && matches!(app.page, Page::Home | Page::Settings);
+            let animate =
+                !app.help && app.cfg.animation && matches!(app.page, Page::Home | Page::Settings);
             let fps = if app.cfg.fps > 0 {
                 app.cfg.fps
             } else if app.page == Page::Settings {
@@ -147,6 +159,9 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
                 slider.dragging = false;
             }
             portrait.flush()?;
+            if app.page == Page::Manage && app.manage.apply_if_ready(&app.cfg) {
+                continue;
+            }
             let mut wait = if animate {
                 let next = ((tick as u128 + 1) * 1000).div_ceil(u128::from(fps));
                 next.saturating_sub(start.elapsed().as_millis()).max(1)
@@ -166,7 +181,24 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
             }
             let event = event::read()?;
             if let Event::Mouse(mouse) = event {
-                if let Some(value) = slider.mouse(mouse) {
+                if app.help {
+                    continue;
+                }
+                if app.exit_choice.is_some() {
+                    let size = term.size()?;
+                    if size.width >= 40 && size.height >= 13 {
+                        if let Some(choice) = ExitChoice::click(mouse, size.width, size.height) {
+                            app.finish_settings(choice);
+                        }
+                    }
+                } else if app.page == Page::Manage {
+                    let size = term.size()?;
+                    if size.width >= 40 && size.height >= 13 {
+                        if let Some(key) = app.manage.mouse(mouse, size.width, size.height) {
+                            app.key(key)?;
+                        }
+                    }
+                } else if let Some(value) = slider.mouse(mouse) {
                     app.field = 4;
                     app.fps_motion = None;
                     app.cfg.fps = value;
@@ -213,46 +245,132 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
     Ok(cleanup?)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ExitChoice {
+    Save,
+    Discard,
+}
+
+impl ExitChoice {
+    fn click(mouse: MouseEvent, width: u16, height: u16) -> Option<Self> {
+        if mouse.kind != MouseEventKind::Down(MouseButton::Left) || mouse.row != height / 2 {
+            return None;
+        }
+        match mouse.column.checked_sub(width / 2 - 16)? {
+            0..=14 => Some(Self::Save),
+            17..=31 => Some(Self::Discard),
+            _ => None,
+        }
+    }
+
+    fn render(self, f: &mut Frame, cfg: &Config, error: &str) {
+        let area = f.area();
+        let w = (area.width - 4).min(46);
+        let x = area.width / 2 - w / 2;
+        let y = area.height / 2 - 3;
+        let bg = Color::Rgb(42, 26, 36);
+        let rule = "─".repeat(usize::from(w - 2));
+        for i in 0..7 {
+            let frame = match i {
+                0 => format!("╭{rule}╮"),
+                6 => format!("╰{rule}╯"),
+                _ => format!("│{}│", " ".repeat(usize::from(w - 2))),
+            };
+            f.render_widget(Line::from(frame).fg(ROSE).bg(bg), Rect::new(x, y + i, w, 1));
+        }
+        let row = |i| Rect::new(x + 1, y + i, w - 2, 1);
+        let title = cfg.tr("Сохранить изменения?", "Save changes?");
+        f.render_widget(Line::from(title).centered().fg(CREAM).bg(bg).bold(), row(1));
+        let button = |choice, text: &str| {
+            let label = format!("[{text:^13}]");
+            if self == choice {
+                label.fg(CREAM).bg(RED).bold()
+            } else {
+                label.fg(DIM).bg(bg)
+            }
+        };
+        let buttons = Line::from(vec![
+            button(Self::Save, cfg.tr("Сохранить", "Save")),
+            "  ".bg(bg),
+            button(Self::Discard, cfg.tr("Не сохранять", "Discard")),
+        ]);
+        f.render_widget(buttons, Rect::new(area.width / 2 - 16, y + 3, 32, 1));
+        let hint = cfg.tr(
+            "←→ Выбор · Enter · Esc Назад",
+            "←→ Select · Enter · Esc Back",
+        );
+        f.render_widget(Line::from(hint).centered().fg(DIM).bg(bg), row(5));
+        if !error.is_empty() {
+            f.render_widget(Line::from(error).fg(ROSE).bg(bg).centered(), row(4));
+        }
+    }
+}
+
 impl App {
+    fn finish_settings(&mut self, choice: ExitChoice) {
+        if choice == ExitChoice::Save {
+            if let Err(err) = self.cfg.save(&self.path) {
+                self.text = format!("{}: {err}", self.cfg.tr("Ошибка записи", "Save failed"));
+                return;
+            }
+            self.saved = self.cfg.clone();
+        } else {
+            self.cfg = self.saved.clone();
+        }
+        self.exit_choice = None;
+        self.page = Page::Home;
+        self.scroll = 0;
+    }
+
     fn open(&mut self, index: usize) -> Result<()> {
+        let remove = self.input == "/uninstall";
         self.scroll = 0;
         self.input.clear();
         self.cursor = index;
-        let tr = |r, e| self.cfg.tr(r, e);
         self.page = match index {
-            0 | 3 => {
-                let remove = index == 3;
-                let plan = self.cfg.manage(remove, &Options::default(), true)?;
-                self.text = if remove {
-                    tr("Восстановить исходные файлы?", "Restore original files?").to_string()
-                } else {
-                    tr(
-                        "Установить копии для Ghostty и Starship? Ссылки заменятся копиями.",
-                        "Install Ghostty and Starship copies? Links will become copies.",
-                    )
-                    .to_string()
-                };
-                self.text += &format!("\n\n{plan}");
-                Page::Confirm(remove)
+            0 => {
+                self.manage = Manage::new(&self.cfg, remove)?;
+                Page::Manage
             }
             1 => Page::Settings,
-            2 => {
-                self.text = self.cfg.status()?.1;
-                Page::Info
-            }
-            _ => {
-                self.text=tr("↑ ↓  Выбор   Enter  Открыть   Esc  Назад   q  Выход\n\nВведи / и название команды или нажми Tab для дополнения.\n\nВ настройках: ← → изменить, s сохранить, r сбросить. После сохранения выбери /install для применения темы. Перезапусти терминал.\n\nУдаление восстанавливает только файлы с резервными копиями Evernight.",
-                "↑ ↓  Select   Enter  Open   Esc  Back   q  Quit\n\nType / followed by a command. Tab completes the name.\n\nSettings: ← → change, s save, r reset. Use /install after saving to apply the theme. Restart the terminal.\n\nUninstall restores only files managed by Evernight.").into();
-                Page::Info
-            }
+            _ => unreachable!(),
         };
         Ok(())
     }
     fn key(&mut self, k: Key) -> Result<bool> {
+        if k == Key::F(1) {
+            self.help = !self.help;
+            return Ok(false);
+        }
+        if self.help {
+            if k == Key::Esc {
+                self.help = false;
+            }
+            return Ok(false);
+        }
         self.saved_at = None;
+        if let Some(choice) = self.exit_choice {
+            match k {
+                Key::Left => self.exit_choice = Some(ExitChoice::Save),
+                Key::Right => self.exit_choice = Some(ExitChoice::Discard),
+                Key::Enter => self.finish_settings(choice),
+                Key::Esc => self.exit_choice = None,
+                _ => (),
+            }
+            return Ok(false);
+        }
+        if self.page == Page::Manage && k != Key::Char('q') {
+            if self.manage.key(k, &self.cfg) {
+                self.page = Page::Home;
+            }
+            return Ok(false);
+        }
         if k == Key::Esc {
             if !self.input.is_empty() {
                 self.input.clear()
+            } else if self.page == Page::Settings && self.cfg != self.saved {
+                self.exit_choice = Some(ExitChoice::Save);
+                self.text.clear();
             } else {
                 self.page = Page::Home;
                 self.cfg = self.saved.clone();
@@ -277,7 +395,10 @@ impl App {
                     }
                 }
                 Key::Enter => {
-                    if let Some(i) = MENU.iter().position(|item| item.0 == &self.input[1..]) {
+                    if matches!(self.input.as_str(), "/install" | "/uninstall") {
+                        self.open(0)?
+                    } else if let Some(i) = MENU.iter().position(|item| item.0 == &self.input[1..])
+                    {
                         self.open(i)?
                     }
                 }
@@ -302,18 +423,28 @@ impl App {
                 Key::Right | Key::Char(' ') | Key::Enter => self.change(1),
                 Key::Left => self.change(-1),
                 Key::Char('r') => self.cfg = Config::default(),
-                Key::Char('s') => {
+                Key::Char('s' | 'a') => {
                     self.cfg.save(&self.path)?;
                     self.saved = self.cfg.clone();
+                    self.text = if k == Key::Char('s') {
+                        self.cfg.tr("Сохранено", "Saved")
+                    } else if self.cfg.update_installed().map_err(|e| {
+                        anyhow::anyhow!(
+                            "{}: {e}",
+                            self.cfg
+                                .tr("Сохранено. Ошибка применения", "Saved. Apply failed")
+                        )
+                    })? {
+                        self.cfg.tr("Сохранено и применено", "Saved and applied")
+                    } else {
+                        self.cfg
+                            .tr("Сохранено · нет установки", "Saved · nothing installed")
+                    }
+                    .into();
                     self.saved_at = Some(Instant::now());
                 }
                 _ => (),
             },
-            Page::Confirm(remove) if matches!(k, Key::Char('y' | 'Y' | 'д')) => {
-                self.scroll = 0;
-                self.page = Page::Info;
-                self.text = self.cfg.manage(remove, &Options::default(), false)?;
-            }
             _ => match k {
                 Key::Up => self.scroll = self.scroll.saturating_sub(1),
                 Key::Down => self.scroll = self.scroll.saturating_add(1),
@@ -344,11 +475,16 @@ impl App {
             11 => c.cursor = (c.cursor as i16 + d).rem_euclid(3) as u8,
             12 => c.blink = !c.blink,
             13 => c.user = !c.user,
-            14 => c.branch = !c.branch,
-            15 => c.git = !c.git,
-            16 => c.time = !c.time,
-            17 => c.duration = !c.duration,
-            18 => c.seconds = step(c.seconds, 1, 60),
+            14 => {
+                let i = PATH_STYLES.iter().position(|&p| p == c.path_style).unwrap();
+                c.path_style =
+                    PATH_STYLES[(i as i16 + d).rem_euclid(PATH_STYLES.len() as i16) as usize];
+            }
+            15 => c.branch = !c.branch,
+            16 => c.git = !c.git,
+            17 => c.time = !c.time,
+            18 => c.duration = !c.duration,
+            19 => c.seconds = step(c.seconds, 1, 60),
             _ => unreachable!(),
         }
     }
@@ -385,7 +521,7 @@ impl App {
         ])
     }
     fn render(
-        &self,
+        &mut self,
         f: &mut Frame,
         t: usize,
         portrait: &mut crate::portrait::Portrait,
@@ -401,7 +537,7 @@ impl App {
             );
             return;
         }
-        let framed = matches!(self.page, Page::Home | Page::Settings);
+        let framed = matches!(self.page, Page::Home | Page::Settings | Page::Manage);
         let inset = if framed { 2 } else { 0 };
         let w = if framed {
             a.width - if a.width >= 52 { 10 } else { 6 }
@@ -414,7 +550,7 @@ impl App {
         let back = tr("Esc  Назад", "Esc  Back");
         match self.page {
             Page::Home => {
-                let spacing = if h < 22 { 10 } else { 11 };
+                let spacing = if h < 22 { 7 } else { 8 };
                 let rows = h.saturating_sub(spacing).min(30);
                 let top = 1 + h.saturating_sub(rows + spacing) / 2;
                 let art = Rect::new(0, inset + top, a.width, if rows >= 4 { rows } else { 0 });
@@ -448,12 +584,15 @@ impl App {
                         Rect::new(a.width / 2 - 17, inset + y + gap + i as u16, 34, 1),
                     );
                 }
-                let hint = if self.input.is_empty() && w < 38 {
-                    "↑↓ · Enter · / · q"
+                let hint = if self.input.is_empty() && w < 51 {
+                    tr(
+                        "↑↓ · Enter · / · F1 Справка · q",
+                        "↑↓ · Enter · / · F1 Help · q",
+                    )
                 } else if self.input.is_empty() {
                     tr(
-                        "↑↓ Выбор · Enter · / Команда · q Выход",
-                        "↑↓ Select · Enter · / Command · q Quit",
+                        "↑↓ Выбор · Enter · / Команда · F1 Справка · q Выход",
+                        "↑↓ Select · Enter · / Command · F1 Help · q Quit",
                     )
                 } else {
                     "Tab · Enter · Esc"
@@ -469,11 +608,26 @@ impl App {
                 );
             }
             Page::Settings => {
-                let compact = a.width < 48;
+                let compact = a.width < 56;
+                let (path_label, path_preview) = match c.path_style {
+                    PathStyle::Classic => (
+                        tr("Обычный", "Classic"),
+                        if compact { "~/p" } else { "~/c/proj/src" },
+                    ),
+                    PathStyle::Short => (
+                        tr("Сокращённый", "Short"),
+                        if compact { "…/p/s" } else { "…/proj/src" },
+                    ),
+                    PathStyle::GitRoot => (
+                        tr("От корня Git", "Git root"),
+                        if compact { "p/s" } else { "proj/src" },
+                    ),
+                    PathStyle::Hidden => (tr("Скрытый", "Hidden"), ""),
+                };
                 let mut spans = vec![];
                 for (enabled, name, bg) in [
                     (c.user, "user", Color::Rgb(111, 36, 56)),
-                    (true, if compact { "~" } else { "~/code" }, RED),
+                    (!path_preview.is_empty(), path_preview, RED),
                     (c.branch, " main", Color::Rgb(150, 57, 78)),
                     (
                         c.time,
@@ -533,6 +687,7 @@ impl App {
                     (tr("Курсор", "Cursor"), CURSORS[c.cursor as usize].into()),
                     (tr("Мигание", "Blink"), switch(c.blink)),
                     (tr("Имя", "Username"), switch(c.user)),
+                    (tr("Формат пути", "Path style"), path_label.into()),
                     ("Git branch", switch(c.branch)),
                     ("Git status", switch(c.git)),
                     (tr("Время", "Time"), switch(c.time)),
@@ -643,9 +798,10 @@ impl App {
                         ));
                         self.fps_line(val, list_width, active)
                     } else {
-                        let len = list_width as usize - 15;
+                        let value_width = val.chars().count().max(9);
+                        let len = list_width as usize - 6 - value_width;
                         Line::from(format!(
-                            "{} {name:<len$}‹ {val:^9} ›",
+                            "{} {name:<len$}‹ {val:^value_width$} ›",
                             if active { "❯" } else { " " }
                         ))
                         .fg(if active { ROSE } else { CREAM })
@@ -665,7 +821,14 @@ impl App {
                     .fg(ROSE),
                     row(h - 2),
                 );
-                f.render_widget(Line::from(back).fg(DIM), row(h - 1));
+                f.render_widget(
+                    Line::from(tr(
+                        "a Сохранить и применить · Esc",
+                        "a Save and apply · Esc Back",
+                    ))
+                    .fg(DIM),
+                    row(h - 1),
+                );
                 if let Some(at) = self.saved_at {
                     let frame = if c.animation {
                         at.elapsed().as_millis() / 100
@@ -684,9 +847,9 @@ impl App {
                         6 | 7 => "·",
                         _ => " ",
                     };
-                    let color = if frame < 2 || frame >= 18 { DIM } else { ROSE };
+                    let color = if (2..18).contains(&frame) { ROSE } else { DIM };
                     f.render_widget(
-                        Line::from(format!("{glow} {mark} {} {glow}", tr("Сохранено", "Saved")))
+                        Line::from(format!("{glow} {mark} {} {glow}", self.text))
                             .bold()
                             .fg(color)
                             .centered(),
@@ -694,7 +857,11 @@ impl App {
                     );
                 }
             }
-            Page::Info | Page::Confirm(_) => {
+            Page::Manage => {
+                portrait.home(f, a, Rect::default(), 0);
+                self.manage.render(f, c);
+            }
+            Page::Info => {
                 f.render_widget(
                     Paragraph::new(self.text.as_str())
                         .wrap(Wrap { trim: false })
@@ -702,12 +869,7 @@ impl App {
                         .fg(CREAM),
                     Rect::new(x, 2, w, h - 4),
                 );
-                let hint = if matches!(self.page, Page::Confirm(_)) {
-                    tr("y Подтвердить · Esc Отмена", "y Confirm · Esc Cancel")
-                } else {
-                    back
-                };
-                f.render_widget(Line::from(hint).fg(ROSE), row(h - 1));
+                f.render_widget(Line::from(back).fg(ROSE), row(h - 1));
             }
         }
         // Paint text after the full-window background in half-block terminals.
@@ -724,6 +886,54 @@ impl App {
                 .fg(DIM),
             row(0),
         );
+        if let Some(choice) = self.exit_choice {
+            slider.track = None;
+            choice.render(f, c, &self.text);
+        }
+        if self.help {
+            let width = a.width.min(46);
+            let area = Rect::new((a.width - width) / 2, (a.height - 13) / 2, width, 13);
+            let lines = [
+                tr("↑↓ Выбор · Enter Открыть", "↑↓ Select · Enter Open"),
+                tr("/ Команда · Tab Дополнить", "/ Command · Tab Complete"),
+                tr("Esc Назад · q Выход", "Esc Back · q Quit"),
+                "/manage",
+                tr(
+                    "Tab Действие · Пробел Отметить",
+                    "Tab Action · Space Toggle",
+                ),
+                tr("PgUp/PgDn Прокрутить изменения", "PgUp/PgDn Scroll changes"),
+                "/settings",
+                tr("← → Изменить · r Сбросить", "← → Change · r Reset"),
+                tr(
+                    "s Сохранить · a Сохранить и применить",
+                    "s Save · a Save and apply",
+                ),
+                "",
+                tr("F1 / Esc Закрыть", "F1 / Esc Close"),
+            ];
+            let body = lines
+                .into_iter()
+                .map(|s| {
+                    let line = Line::from(s).centered();
+                    if matches!(s, "/manage" | "/settings") || s.starts_with("F1") {
+                        line.fg(ROSE).bold()
+                    } else {
+                        line.fg(CREAM)
+                    }
+                })
+                .collect::<Vec<_>>();
+            f.render_widget(Clear, area);
+            f.render_widget(
+                Paragraph::new(body).block(
+                    Block::bordered()
+                        .fg(ROSE)
+                        .bg(Color::Rgb(25, 6, 16))
+                        .title(tr(" Справка ", " Help ")),
+                ),
+                area,
+            );
+        }
     }
 }
 
@@ -760,6 +970,8 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let cfg = Config::default();
         let mut app = App {
+            help: false,
+            exit_choice: None,
             saved: cfg.clone(),
             cfg,
             path: tmp.path().join("config.toml"),
@@ -771,17 +983,37 @@ mod tests {
             scroll: 0,
             saved_at: None,
             fps_motion: None,
+            manage: Manage::default(),
         };
+        app.key(Key::Up)?;
+        assert_eq!(app.cursor, 1);
+        app.key(Key::Down)?;
+        assert_eq!(app.cursor, 0);
         for c in "/set".chars() {
             app.key(Key::Char(c))?;
         }
+        app.key(Key::F(1))?;
+        assert!(app.help);
+        app.key(Key::Enter)?;
+        app.key(Key::Esc)?;
+        assert!(!app.help && app.input == "/set");
         app.key(Key::Tab)?;
         app.key(Key::Enter)?;
         assert!(app.page == Page::Settings);
         app.key(Key::Down)?;
         app.key(Key::Right)?;
         assert!(!app.cfg.animation);
+        app.key(Key::F(1))?;
+        app.key(Key::Right)?;
+        app.key(Key::F(1))?;
+        assert!(!app.help && !app.cfg.animation && app.field == 1);
         app.key(Key::Esc)?;
+        assert!(app.exit_choice == Some(ExitChoice::Save));
+        app.key(Key::Esc)?;
+        assert!(app.page == Page::Settings && !app.cfg.animation);
+        app.key(Key::Esc)?;
+        app.key(Key::Right)?;
+        app.key(Key::Enter)?;
         assert!(app.cfg.animation && !app.path.exists());
         app.key(Key::Enter)?;
         app.key(Key::Right)?;
@@ -794,6 +1026,9 @@ mod tests {
         assert_eq!(app.cfg.scale, 6);
         app.key(Key::Right)?;
         assert_eq!(app.cfg.scale, 0);
+        app.key(Key::Esc)?;
+        assert!(app.page == Page::Home && app.exit_choice.is_none());
+        app.key(Key::Enter)?;
         app.cfg.animation = true;
         app.field = 4;
         app.key(Key::Right)?;
@@ -803,6 +1038,17 @@ mod tests {
             app.key(Key::Right)?;
         }
         assert_eq!(app.cfg.fps, 10);
+        app.field = 14;
+        app.key(Key::Left)?;
+        assert_eq!(app.cfg.path_style, PathStyle::Hidden);
+        for style in [PathStyle::Classic, PathStyle::Short, PathStyle::GitRoot] {
+            app.key(Key::Right)?;
+            assert_eq!(app.cfg.path_style, style);
+        }
+        app.key(Key::Esc)?;
+        app.key(Key::Enter)?;
+        assert!(app.page == Page::Home);
+        assert_eq!(Config::load(&app.path)?, app.cfg);
         Ok(())
     }
 }

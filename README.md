@@ -1,6 +1,6 @@
 # Evernight 2.0
 
-A single-line Starship prompt and matching Ghostty theme for Bash and Zsh on Linux and macOS. [По-русски](README.ru.md)
+A single-line Starship prompt and matching Ghostty and OpenCode themes for Linux and macOS. [По-русски](README.ru.md)
 
 ![Evernight in Ghostty: branch, failed command and duration](assets/preview.png)
 
@@ -19,11 +19,15 @@ cargo install --locked --path .
 evn
 ```
 
-Choose **Install theme**, review the proposed changes and press `y` to confirm. Restart the terminal and shell. To use the default theme without Rust, follow the [script installation](#script-installation) instructions.
+Open **Manage theme** (`/manage`). Only Install is available on a fresh system. Once all three components are installed, only Remove is available. With a partial installation, press Tab to switch between Install and Remove.
+
+Use ↑/↓ to select a row and Space to toggle a component or choose a shell. Review changes with PgUp/PgDn or the mouse wheel. Press Enter, select Yes (←) or No (→), then press Enter again. No is selected by default. Press `y` to confirm immediately or Esc to go back. Restart the terminal and shell. To install without Rust, follow the [script installation](#script-installation) instructions.
 
 ## Evernight CLI
 
-`evn` and `evernight` accept the same commands. The menu follows your locale (English or Russian). Use ↑/↓ and Enter, or type `/` and press Tab to complete a command. Esc goes back and `q` quits.
+`evn` and `evernight` accept the same commands. The menu follows your locale (English or Russian). Use ↑/↓ and Enter, or type `/` and press Tab to complete a command. F1 opens help from any screen. Press F1 or Esc to close it. Esc goes back and `q` quits.
+
+`/manage` shows installation status next to Ghostty, Starship and OpenCode. If you see “! Check installation”, run `evn status` for details.
 
 ![Evernight main menu](assets/cli.png)
 
@@ -31,15 +35,29 @@ Choose **Install theme**, review the proposed changes and press `y` to confirm. 
 | --- | --- |
 | `evn settings` or `evn preview` | Edit preferences with a live preview. |
 | `evn install --dry-run` | Review changes without writing configuration files. |
-| `evn install` | Apply saved preferences to both components. |
-| `evn status` | Check both components against saved preferences. Returns 1 if either check fails. |
+| `evn install` | Install all three components using saved preferences. |
+| `evn status` | Check all three components. Returns 1 if any check fails. |
 | `evn uninstall` | Restore original files and keep the CLI and preferences. |
 
-For `install` and `uninstall`, use `--starship` or `--ghostty` to select one component, `--shell bash` or `--shell zsh` to override the shell, and `--yes` to skip confirmation. The CLI bundles the Bash installer and theme files. **Installing with the CLI replaces managed symlinks with copies.** To remove the CLI itself, run `cargo uninstall evernight`.
+For `install` and `uninstall`, combine `--starship`, `--ghostty` and `--opencode` to select components, use `--shell bash` or `--shell zsh` to override the shell, and `--yes` to skip confirmation. The CLI bundles the Bash installer and theme files. **Installing with the CLI replaces managed symlinks with copies.** To remove the CLI itself, run `cargo uninstall evernight`.
+
+### OpenCode V2
+
+`evn install --opencode` installs the [dark theme](opencode/themes/evernight.json) in `${XDG_CONFIG_HOME:-~/.config}/opencode/themes/evernight.json`. Select `/themes` → `evernight` in OpenCode. Remove it with `evn uninstall --opencode`.
+
+To select the theme automatically, enable **Activate** in `/manage` or run `evn install --opencode --activate`. The CLI updates `theme.name` in `opencode/cli.json` (plain JSON without comments) and records the previous choice in `cli.json.evernight`. Use `evn uninstall --opencode` to restore that choice if `evernight` is still selected. Other settings are preserved; JSON formatting may change.
+
+`./install.sh --opencode` installs only the theme file. Select it manually via `/themes`.
 
 ### Settings and animation
 
-Use ←/→ to change a value. Press `r` to reset the draft to defaults or Esc to discard unsaved changes. Press `s` to save to `$XDG_CONFIG_HOME/evernight/config.toml` (default `~/.config/evernight/config.toml`). **To apply changes to Starship and Ghostty**, return to the menu with Esc, choose `/install`, then restart the terminal and shell.
+Use ←/→ to change a value. Press `r` to reset the draft to defaults. Press `s` to save to `$XDG_CONFIG_HOME/evernight/config.toml` (default `~/.config/evernight/config.toml`).
+
+If you have unsaved changes, Esc asks whether to save them. Select Save or Discard with ←/→ and press Enter, or click a button. Press Esc again to continue editing.
+
+**Press `a` to save and apply.** This updates installed copies only. If nothing is installed, the preferences are saved for the first installation. If a managed file is a symlink or has local edits, your preferences are saved and the update stops before replacing it.
+
+Under **Starship → Path style**, choose Classic (default), Short (last two directories, `…/dotfiles/linux`), Git root (`dotfiles/linux`, current directory outside repositories), or Hidden. The preview updates immediately.
 
 Under **Graphics**, choose HD (default) or Pixel Art for the menu. Both animations are bundled. The HD frames were upscaled from 128 to 512 pixels with Real-ESRGAN `realesrgan-x4plus-anime`.
 
@@ -59,11 +77,11 @@ cd evernight-theme
 ./install.sh --check
 ```
 
-Restart the terminal and shell. `./install.sh` replaces the old platform scripts. It copies both components by default. Re-run after updating the checkout.
+Restart the terminal and shell. `./install.sh` replaces the old platform scripts. It copies all three components by default. Re-run after updating the checkout.
 
 | Option | Effect |
 | --- | --- |
-| `--starship` or `--ghostty` | Select one component for install, check or removal. |
+| `--starship`, `--ghostty`, `--opencode` | Select components for install, check or removal. |
 | `--shell=bash` or `--shell=zsh` | Override `$SHELL`. Use the same shell when uninstalling. |
 | `--symlink` | Link configs to this checkout. Keep it in place; editing a linked config changes the source. |
 | `--dry-run` | Preview installation or removal. |

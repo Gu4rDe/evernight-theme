@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Added the OpenCode V2 dark theme with optional activation and restoration
+  in `/manage` and the CLI. Shell scripts install the theme file only.
+  Component flags can now be combined.
+
+- Combined installation and removal in `/manage`. The menu shows available
+  actions per component, previews file changes and defaults to No on confirmation.
+- Added `a` in settings to save preferences and update installed copies only.
+
 ## 2.0.0
 
 - Added the `evernight` and `evn` commands with English and Russian menus,
