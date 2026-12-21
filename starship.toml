@@ -1,6 +1,6 @@
 palette = "capsule"
 add_newline = true
-format = "$username$hostname $directory$git_branch$git_status$cmd_duration $time$status $character"
+format = "$username$hostname $directory$git_branch$git_status$cmd_duration $time $character"
 
 [palettes.capsule]
 user   = "#6f2438"
@@ -46,10 +46,6 @@ diverged = "↑${ahead_count}↓${behind_count}"
 [cmd_duration]
 min_time = 3000
 format = " [⏱ $duration](fg:fg)"
-
-[status]
-disabled = false
-format = " [exit $status](bold fg:prompt)"
 
 [time]
 disabled = false

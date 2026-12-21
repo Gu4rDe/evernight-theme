@@ -4,7 +4,7 @@ A single-line Starship prompt and matching Ghostty theme for Bash and Zsh on Lin
 
 ![Evernight in Ghostty: branch, failed command and duration](assets/preview.png)
 
-The prompt abbreviates parent directories, highlights root, and shows the host over SSH. Git changes and sync counts, nonzero exit codes and durations from three seconds appear when relevant.
+The prompt abbreviates parent directories, highlights root, and shows the host over SSH. Git changes, sync counts and durations from three seconds appear when relevant. A red arrow indicates a failed command.
 
 ## Install
 
