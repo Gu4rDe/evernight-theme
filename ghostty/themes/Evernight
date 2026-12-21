@@ -1,0 +1,23 @@
+# Veil of Evernight
+background = #1C1C20
+foreground = #FDE1D3
+cursor-color = #EB8EAA
+selection-foreground = #F3F4F6
+selection-background = #C42332
+
+palette = 0=#1C1C20
+palette = 1=#C42332
+palette = 2=#A9202E
+palette = 3=#EB8EAA
+palette = 4=#8F1D2D
+palette = 5=#EB8EAA
+palette = 6=#FDE1D3
+palette = 7=#F3F4F6
+palette = 8=#242426
+palette = 9=#E0394A
+palette = 10=#C8364A
+palette = 11=#F5A9C2
+palette = 12=#B82A3D
+palette = 13=#F5B8CC
+palette = 14=#FEE9DD
+palette = 15=#FFFFFF

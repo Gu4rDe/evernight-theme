@@ -1,37 +1,55 @@
 palette = "capsule"
 add_newline = true
-format = "$username $directory$git_branch $time $character"
+format = "$username$hostname $directory$git_branch$git_status$cmd_duration $time$status $character"
 
 [palettes.capsule]
-bg     = "#171214"
 user   = "#6f2438"
-dir    = "#812d42"
+dir    = "#8F1D2D"
 git    = "#96394e"
-time   = "#a84a58"
-fg     = "#f3e9e4"
-prompt = "#c25a62"
+time   = "#903947"
+fg     = "#FDE1D3"
+prompt = "#EB8EAA"
+alert  = "#C42332"
 
 [username]
 show_always = true
 style_user = "bg:user fg:fg bold"
-style_root = "bg:user fg:fg bold"
+style_root = "bg:alert fg:white bold"
 format = "[\uE0B6](fg:user)[$user]($style)[\uE0B4](fg:user)"
+
+[hostname]
+ssh_only = true
+format = "[@$hostname](bold fg:prompt)"
 
 [directory]
 style = "bg:dir fg:fg bold"
 format = "[\uE0B6](fg:dir)[$path]($style)[\uE0B4](fg:dir)"
-truncation_length = 2
-truncate_to_repo = false
-truncation_symbol = "~/"
-
-[directory.substitutions]
-"~/Dev/projects/cloud" = "projects/cloud"
-"~/Dev/projects/" = "~/projects/"
-"~/Dev/projects" = "Dev/projects"
+truncation_length = 3
+truncate_to_repo = true
+truncation_symbol = "…/"
+fish_style_pwd_dir_length = 1
 
 [git_branch]
 style = "bg:git fg:fg bold"
+truncation_length = 22
 format = " [\uE0B6](fg:git)[$symbol$branch]($style)[\uE0B4](fg:git)"
+
+[git_status]
+format = "( [$all_status$ahead_behind](bold fg:prompt))"
+modified = "!${count}"
+staged = "+${count}"
+untracked = "?${count}"
+ahead = "↑${count}"
+behind = "↓${count}"
+diverged = "↑${ahead_count}↓${behind_count}"
+
+[cmd_duration]
+min_time = 3000
+format = " [⏱ $duration](fg:fg)"
+
+[status]
+disabled = false
+format = " [exit $status](bold fg:prompt)"
 
 [time]
 disabled = false
@@ -41,4 +59,4 @@ time_format = "%H:%M"
 
 [character]
 success_symbol = "[❯](bold fg:prompt)"
-error_symbol = "[❯](bold fg:red)"
+error_symbol = "[❯](bold fg:#E0394A)"
