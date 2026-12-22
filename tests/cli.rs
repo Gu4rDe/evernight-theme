@@ -1,6 +1,64 @@
 use std::{fs, process::Command};
 
 #[test]
+fn update_only_managed_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("test home");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_evn"))
+            .args(args)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("LANG", "C")
+            .env("LC_ALL", "C")
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["update", "-y"]).status.success());
+    assert!(!home.exists());
+    let theme = home.join("opencode/themes/evernight.json");
+    let plugin = home.join("evernight/live/opencode/plugins/evernight/tui.ts");
+    let cli = home.join("opencode/cli.json");
+    fs::create_dir_all(theme.parent().unwrap()).unwrap();
+    fs::write(&theme, "original").unwrap();
+    assert!(run(&["install", "--opencode", "--live", "-y"])
+        .status
+        .success());
+    let old = fs::read(&cli).unwrap();
+    for path in [&theme, &plugin] {
+        fs::write(path, "older").unwrap();
+        fs::write(format!("{}.evernight/installed", path.display()), "older").unwrap();
+    }
+    for flag in ["--dry-run", "--check"] {
+        let result = run(&["update", flag]);
+        assert!(result.status.success());
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(text.contains("evernight.json") && text.contains("tui.ts"));
+    }
+    assert!(run(&["update", "--ghostty", "-y"]).status.success());
+    assert!(run(&["update"]).status.success());
+    assert_eq!(fs::read(&plugin).unwrap(), b"older");
+    fs::write(&plugin, "hand edited").unwrap();
+    assert!(!run(&["update", "-y"]).status.success());
+    assert_eq!(fs::read(&theme).unwrap(), b"older");
+    fs::write(&plugin, "older").unwrap();
+    assert!(run(&["update", "--opencode", "-y"]).status.success());
+    assert_eq!(
+        fs::read(&theme).unwrap(),
+        include_bytes!("../opencode/themes/evernight.json")
+    );
+    assert_eq!(
+        fs::read(&plugin).unwrap(),
+        include_bytes!("../opencode/plugins/evernight/tui.ts")
+    );
+    assert_eq!(fs::read(&cli).unwrap(), old);
+    assert!(!home.join("ghostty").exists() && !home.join("starship.toml").exists());
+    assert!(String::from_utf8_lossy(&run(&["update", "--check"]).stdout).contains("Up to date"));
+    assert!(run(&["uninstall", "--opencode", "-y"]).status.success());
+    assert_eq!(fs::read(&theme).unwrap(), b"original");
+}
+
+#[test]
 fn live_cycle() {
     use serde_json::{json, Value};
     let dir = tempfile::tempdir().unwrap();

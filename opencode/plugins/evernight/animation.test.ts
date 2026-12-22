@@ -26,5 +26,5 @@ test("preserve original pixels at 16:9 and keep the two focal points in compact 
   const color = (x: number, y: number) => pixels[(Math.floor(y * compact.height) * compact.width + Math.floor(x * compact.width)) * 4]
   expect(color(0.13, 0.09)).toBeGreaterThan(50)
   expect(color(0.84, 0.76)).toBeGreaterThan(50)
-  expect(color(0.5, 0.5)).toBe(13)
+  expect(color(0.5, 0.5)).toBe(16)
 })

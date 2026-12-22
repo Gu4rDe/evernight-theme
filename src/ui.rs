@@ -25,20 +25,24 @@ const ROSE: Color = Color::Rgb(235, 142, 170);
 const CREAM: Color = Color::Rgb(253, 225, 211);
 const DIM: Color = Color::Rgb(171, 148, 156);
 const RED: Color = Color::Rgb(143, 29, 45);
-const FIELD_COUNT: usize = 27;
+const REPO_BUTTON: usize = 27;
+const AUTO_UPDATE: usize = 28;
+const FIELD_COUNT: usize = 29;
 const PATH_STYLES: [PathStyle; 4] = [
     PathStyle::Classic,
     PathStyle::Short,
     PathStyle::GitRoot,
     PathStyle::Hidden,
 ];
-const GROUPS: [usize; 5] = [0, 1, 7, 13, 20];
+const GROUPS: [usize; 6] = [0, 1, 7, 13, 20, REPO_BUTTON];
 const SLIDE: Duration = Duration::from_millis(180);
 const FPS_LEFT: u16 = 15;
 const FPS_RIGHT: u16 = 7;
 
 #[derive(Default)]
 struct Slider {
+    auto_update: Option<Rect>,
+    repo: Option<Rect>,
     track: Option<Rect>,
     dragging: bool,
 }
@@ -75,7 +79,16 @@ enum Page {
     Info,
     Manage,
 }
+#[derive(Default)]
+enum Repo {
+    #[default]
+    Idle,
+    Confirm(PathBuf),
+    Pulling(std::thread::JoinHandle<Result<bool>>),
+    Message(String),
+}
 struct App {
+    repo: Repo,
     help: bool,
     exit_choice: Option<ExitChoice>,
     cfg: Config,
@@ -98,6 +111,10 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
         _ => Page::Home,
     };
     let mut app = App {
+        repo: match cfg.auto_update_repo.clone() {
+            Some(root) => Repo::Pulling(std::thread::spawn(move || crate::update::pull(&root))),
+            None => Repo::Idle,
+        },
         help: false,
         exit_choice: None,
         saved: cfg.clone(),
@@ -154,6 +171,25 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
             }
             portrait.begin(&app.cfg);
             slider.track = None;
+            slider.repo = None;
+            slider.auto_update = None;
+            if matches!(&app.repo,Repo::Pulling(job) if job.is_finished()) {
+                if let Repo::Pulling(job) = std::mem::take(&mut app.repo) {
+                    let msg = match job.join() {
+                        Ok(Ok(true)) => app.cfg.tr(
+                            "Репо обновлено · пересобери evn",
+                            "Repo updated · rebuild evn",
+                        ),
+                        Ok(Ok(false)) => {
+                            app.cfg.tr("Репозиторий актуален", "Repository up to date")
+                        }
+                        _ => app
+                            .cfg
+                            .tr("Ошибка git pull --ff-only", "git pull --ff-only failed"),
+                    };
+                    app.repo = Repo::Message(msg.into());
+                }
+            }
             term.draw(|f| app.render(f, tick, &mut portrait, &mut slider))?;
             if slider.track.is_none() {
                 slider.dragging = false;
@@ -168,13 +204,14 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
             } else {
                 1000
             };
-            if app.saved_at.is_some() {
+            let pulling = matches!(app.repo, Repo::Pulling(_));
+            if app.saved_at.is_some() || pulling {
                 wait = wait.min(100);
             }
             if app.fps_motion.is_some() {
                 wait = wait.min(16);
             }
-            if (animate || app.saved_at.is_some() || app.fps_motion.is_some())
+            if (animate || pulling || app.saved_at.is_some() || app.fps_motion.is_some())
                 && !event::poll(Duration::from_millis(wait as u64))?
             {
                 continue;
@@ -198,6 +235,24 @@ pub fn run(cfg: Config, path: PathBuf, action: Option<Action>) -> Result<()> {
                             app.key(key)?;
                         }
                     }
+                } else if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                    && slider
+                        .repo
+                        .is_some_and(|r| r.contains((mouse.column, mouse.row).into()))
+                {
+                    app.field = REPO_BUTTON;
+                    app.key(if matches!(app.repo, Repo::Confirm(_)) {
+                        Key::Char('y')
+                    } else {
+                        Key::Enter
+                    })?;
+                } else if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                    && slider
+                        .auto_update
+                        .is_some_and(|r| r.contains((mouse.column, mouse.row).into()))
+                {
+                    app.field = AUTO_UPDATE;
+                    app.key(Key::Char(' '))?;
                 } else if let Some(value) = slider.mouse(mouse) {
                     app.field = 4;
                     app.fps_motion = None;
@@ -359,6 +414,69 @@ impl App {
             }
             return Ok(false);
         }
+        if self.page == Page::Settings {
+            if matches!(self.repo, Repo::Confirm(_)) {
+                if let Repo::Confirm(root) = std::mem::take(&mut self.repo) {
+                    if matches!(k, Key::Char('y' | 'Y' | 'д' | 'Д')) {
+                        self.repo =
+                            Repo::Pulling(std::thread::spawn(move || crate::update::pull(&root)));
+                    }
+                }
+                return Ok(false);
+            }
+            if matches!(self.repo, Repo::Message(_)) {
+                self.repo = Repo::Idle;
+            }
+            if self.field == REPO_BUTTON && matches!(k, Key::Enter | Key::Char(' ')) {
+                if !matches!(self.repo, Repo::Idle) {
+                    return Ok(false);
+                }
+                let root = self
+                    .cfg
+                    .auto_update_repo
+                    .clone()
+                    .map(Ok)
+                    .unwrap_or_else(crate::update::repository);
+                self.repo = match root.and_then(|path| {
+                    crate::update::check_repo(&path)?;
+                    Ok(path)
+                }) {
+                    Ok(path) => Repo::Confirm(path),
+                    Err(e) => Repo::Message(
+                        match e.to_string().as_str() {
+                            "Local changes" => self
+                                .cfg
+                                .tr("Есть локальные изменения", "Local changes detected"),
+                            "Expected main" => self.cfg.tr("Переключись на main", "Switch to main"),
+                            _ => self
+                                .cfg
+                                .tr("Укажи путь в EVN_REPO", "Set EVN_REPO to the repo path"),
+                        }
+                        .into(),
+                    ),
+                };
+                return Ok(false);
+            }
+            if self.field == AUTO_UPDATE
+                && matches!(k, Key::Left | Key::Right | Key::Enter | Key::Char(' '))
+            {
+                if self.cfg.auto_update_repo.is_some() {
+                    self.cfg.auto_update_repo = None;
+                } else {
+                    match crate::update::repository() {
+                        Ok(root) => self.cfg.auto_update_repo = Some(root),
+                        Err(_) => {
+                            self.repo = Repo::Message(
+                                self.cfg
+                                    .tr("Укажи путь в EVN_REPO", "Set EVN_REPO to the repo path")
+                                    .into(),
+                            )
+                        }
+                    }
+                }
+                return Ok(false);
+            }
+        }
         if self.page == Page::Manage && k != Key::Char('q') {
             if self.manage.key(k, &self.cfg) {
                 self.page = Page::Home;
@@ -418,6 +536,8 @@ impl App {
                 _ => (),
             },
             Page::Settings => match k {
+                Key::End => self.field = AUTO_UPDATE,
+                Key::Home => self.field = 0,
                 Key::Up => self.field = (self.field + FIELD_COUNT - 1) % FIELD_COUNT,
                 Key::Down => self.field = (self.field + 1) % FIELD_COUNT,
                 Key::Right | Key::Char(' ') | Key::Enter => self.change(1),
@@ -495,6 +615,7 @@ impl App {
             24 => c.opencode.auto_layout = !c.opencode.auto_layout,
             25 => c.opencode.pixel_perfect = !c.opencode.pixel_perfect,
             26 => c.opencode.pause_on_blur = !c.opencode.pause_on_blur,
+            REPO_BUTTON => (),
             _ => unreachable!(),
         }
     }
@@ -734,6 +855,14 @@ impl App {
                         tr("Пауза без фокуса", "Pause on blur"),
                         switch(c.opencode.pause_on_blur),
                     ),
+                    (
+                        tr("Обновить репозиторий", "Update repository"),
+                        String::new(),
+                    ),
+                    (
+                        tr("Автообновление", "Auto-update"),
+                        switch(c.auto_update_repo.is_some()),
+                    ),
                 ];
                 let side = a.width >= 70;
                 let total = FIELD_COUNT + GROUPS.len();
@@ -757,12 +886,12 @@ impl App {
                 let available = panel_h - above;
                 // A clipped group keeps its heading as the list scrolls.
                 let mut first = 0;
-                while self.field - first
-                    + 2
-                    + GROUPS
-                        .iter()
-                        .filter(|&&g| g > first && g <= self.field)
-                        .count()
+                let last = if self.field == REPO_BUTTON {
+                    AUTO_UPDATE
+                } else {
+                    self.field
+                };
+                while last - first + 2 + GROUPS.iter().filter(|&&g| g > first && g <= last).count()
                     > available as usize
                 {
                     first += 1;
@@ -821,7 +950,8 @@ impl App {
                             1..=6 => tr("Графика", "Graphics"),
                             7..=12 => "Ghostty",
                             13..=19 => "Starship",
-                            _ => "OpenCode",
+                            20..=26 => "OpenCode",
+                            _ => tr("Обновления", "Updates"),
                         };
                         let rule = "─".repeat(list_width as usize - group.chars().count() - 4);
                         f.render_widget(
@@ -831,7 +961,20 @@ impl App {
                         line_y += 1;
                     }
                     let active = i == self.field;
-                    let line = if i == 4 {
+                    if i == AUTO_UPDATE {
+                        slider.auto_update = Some(Rect::new(list_x, line_y, list_width, 1));
+                    }
+                    let line = if i == REPO_BUTTON {
+                        let label = match self.repo {
+                            Repo::Pulling(_) => tr("Обновление…", "Updating…").to_string(),
+                            Repo::Confirm(_) => "[ y · git pull --ff-only ]".to_string(),
+                            _ => format!("[ {name} ]"),
+                        };
+                        slider.repo = Some(Rect::new(list_x, line_y, list_width, 1));
+                        Line::from(format!("{} {label}", if active { "❯" } else { " " }))
+                            .fg(if active { ROSE } else { CREAM })
+                            .bold()
+                    } else if i == 4 {
                         slider.track = Some(Rect::new(
                             list_x + FPS_LEFT,
                             line_y,
@@ -897,6 +1040,26 @@ impl App {
                             .centered(),
                         row(h - 3),
                     );
+                } else {
+                    let label = match &self.repo {
+                        Repo::Idle if self.field == AUTO_UPDATE => {
+                            tr("Репозиторий при запуске · s", "Repo at startup · s to save")
+                        }
+                        Repo::Idle => "",
+                        Repo::Confirm(root) => {
+                            f.render_widget(Clear, row(h - 4));
+                            f.render_widget(
+                                Line::from(root.to_string_lossy().to_string())
+                                    .fg(CREAM)
+                                    .centered(),
+                                row(h - 4),
+                            );
+                            tr("y Подтвердить · Esc Отмена", "y Confirm · Esc Cancel")
+                        }
+                        Repo::Pulling(_) => tr("Обновление репозитория…", "Updating repository…"),
+                        Repo::Message(msg) => msg.as_str(),
+                    };
+                    f.render_widget(Line::from(label).fg(ROSE).centered(), row(h - 3));
                 }
             }
             Page::Manage => {
@@ -951,7 +1114,7 @@ impl App {
                     "s Сохранить · a Сохранить и применить",
                     "s Save · a Save and apply",
                 ),
-                "",
+                tr("End Раздел «Обновления»", "End Updates section"),
                 tr("F1 / Esc Закрыть", "F1 / Esc Close"),
             ];
             let body = lines
@@ -986,6 +1149,8 @@ mod tests {
     fn fps_drag() {
         use MouseEventKind::{Down, Drag, Up};
         let mut slider = Slider {
+            auto_update: None,
+            repo: None,
             track: Some(Rect::new(25, 8, 18, 1)),
             dragging: false,
         };
@@ -1012,6 +1177,7 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let cfg = Config::default();
         let mut app = App {
+            repo: Repo::Idle,
             help: false,
             exit_choice: None,
             saved: cfg.clone(),

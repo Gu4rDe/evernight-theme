@@ -1,6 +1,8 @@
 import type { BufferAccess } from "@opentui/core"
 
 export type Rect = { x: number; y: number; width: number; height: number }
+export const baseColor = 0x100f14
+const red = baseColor >> 16, green = (baseColor >> 8) & 255, blue = baseColor & 255
 
 function isBase(bg: Uint16Array, k: number, background: number) {
   return bg[k + 3] === 255 && ((bg[k] << 16) | (bg[k + 1] << 8) | bg[k + 2]) === background
@@ -17,8 +19,8 @@ export function blendBase(cells: BufferAccess, background: number, samples: Uint
   }
 }
 
-// drawImage replaces the cells it covers. Leave the complete span between
-// the first and last occupied cell of each row to the host, including spaces.
+// Protect text and spaces within labels. In the footer, the MCP status and
+// version are separate labels with a long stretch of artwork between them.
 export function emptyRegions(cells: BufferAccess, background: number): Rect[] {
   const { width, height, char, bg, attributes } = cells
   const result: Rect[] = []
@@ -41,6 +43,9 @@ export function emptyRegions(cells: BufferAccess, background: number): Rect[] {
       const i = y * width + x
       const k = i * 4
       if (char[i] !== 32 || attributes[i] || !isBase(bg, k, background)) {
+        if (y >= height - 2 && right >= 0 && x - right > 8) {
+          add(right + 1, y, x - right - 1)
+        }
         left = Math.min(left, x)
         right = x
       }
@@ -96,7 +101,7 @@ export function composition(width: number, height: number, aspect: number, colum
         const from = ys[y] * width, to = y * w
         const alpha = shade[y]
         if (alpha === 255) {
-          output.fill(0xff110c0d, to, to + w)
+          output.fill(0xff000000 | (blue << 16) | (green << 8) | red, to, to + w)
           continue
         }
         for (let x = 0; x < w; x++) {
@@ -104,8 +109,8 @@ export function composition(width: number, height: number, aspect: number, colum
           if (!alpha) output[to + x] = pixel
           else {
             const mix = (value: number, base: number) => Math.round((value * (255-alpha) + base * alpha) / 255)
-            output[to + x] = 0xff000000 | mix(pixel & 255, 13) |
-              (mix((pixel >> 8) & 255, 12) << 8) | (mix((pixel >> 16) & 255, 17) << 16)
+            output[to + x] = 0xff000000 | mix(pixel & 255, red) |
+              (mix((pixel >> 8) & 255, green) << 8) | (mix((pixel >> 16) & 255, blue) << 16)
           }
         }
       }

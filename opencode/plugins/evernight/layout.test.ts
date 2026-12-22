@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test"
 import type { BufferAccess } from "@opentui/core"
-import { blendBase, crop, emptyRegions } from "./layout"
+import { baseColor, blendBase, crop, emptyRegions } from "./layout"
+import theme from "../../themes/evernight.json"
+
+test("live background matches the installed theme", () => {
+  expect(theme.dark.hue.gray[800].toLowerCase()).toBe(`#${baseColor.toString(16)}`)
+})
 
 const base = 0x0d0c11
 function frame(width: number, height: number) {
@@ -23,6 +28,17 @@ test("merge adjacent rows and protect spaces between glyphs", () => {
     { x: 5, y: 0, width: 1, height: 2 },
     { x: 0, y: 2, width: 6, height: 1 },
   ])
+})
+
+test("draw between MCP status and version only in the footer", () => {
+  const cells = frame(80, 24)
+  for (const y of [10, 22]) {
+    const row = y * 80
+    cells.char.set(Array.from("2 MCP /mcps", c => c.charCodeAt(0)), row + 2)
+    cells.char.fill(65, row + 73, row + 78)
+  }
+  const gaps = emptyRegions(cells, base).filter(r => r.x === 13)
+  expect(gaps).toEqual([{ x: 13, y: 22, width: 60, height: 1 }])
 })
 
 test("tint only the base, preserving prompt, overlay and text", () => {

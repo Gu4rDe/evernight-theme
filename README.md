@@ -44,7 +44,7 @@ Open **Manage theme** (`/manage`). For example, if Ghostty and Starship are alre
 2. Review the file list. Scroll with PgUp/PgDn or the mouse wheel.
 3. Press Enter, choose Yes and press Enter again. The confirmation defaults to No. In the dialog, `y` applies changes immediately and Esc returns to the list.
 
-With a partial installation, Tab switches between Install and Remove. Open a new terminal window after configuring Ghostty or Starship.
+Tab switches between Install and Remove. The bottom action depends on the checked components. Open a new terminal window after configuring Ghostty or Starship.
 
 ### OpenCode only
 
@@ -71,7 +71,7 @@ In `/manage`, choose **Install → OpenCode → Live background**. You can also 
 
 Use `/settings` → **OpenCode** to adjust the background, animation, frame rate (original 12.5 or 1–12 FPS), brightness, layout, Pixel Perfect and pause on blur. Press `s` to save `[opencode]` in `evernight/config.toml`, or `a` to also apply preferences to installed components. Turning off animation keeps a still frame. Turning off the background keeps the color theme.
 
-Tested in Ghostty with OpenCode 2.6.4. Graphics require the Kitty graphics protocol and at least 80×24 cells. The plugin stops drawing in chat. If terminal CPU usage is high, reduce FPS or turn off animation. `evn uninstall --opencode` removes the installed resources and plugin entry, restores the previous theme after automatic activation and keeps `evn` preferences.
+Tested in Ghostty and Kitty 0.45.0 with OpenCode 2.6.7. Graphics require the Kitty graphics protocol and at least 80×24 cells. The plugin stops drawing in chat. If terminal CPU usage is high, reduce FPS or turn off animation. `evn uninstall --opencode` removes the installed resources and plugin entry, restores the previous theme after automatic activation and keeps `evn` preferences.
 
 ### CLI commands
 
@@ -83,6 +83,9 @@ Tested in Ghostty with OpenCode 2.6.4. Graphics require the Kitty graphics proto
 | `evn install --ghostty --starship --shell zsh` | Set up the terminal and Zsh prompt, leaving OpenCode untouched. |
 | `evn settings` or `evn preview` | Edit preferences with a live preview. |
 | `evn status` | Check all three components. Exit code `1` means at least one is missing or failed a check. |
+| `evn update --check` | Compare installed copies with bundled resources and saved preferences. |
+| `evn update --opencode --dry-run` | Preview changes to OpenCode and its previously installed live background. |
+| `evn update` | Refresh installed copies after confirmation. Optionally select `--ghostty`, `--starship`, `--opencode`. |
 | `evn uninstall --opencode` | Remove the OpenCode theme and restore the previous selection after automatic activation. |
 
 Starship uses `$SHELL` by default. If you specify `--shell bash` or `--shell zsh`, use the same shell when uninstalling. Pass `--yes` to skip confirmation.
@@ -142,7 +145,13 @@ Select `evernight` via `/themes` in OpenCode. To install all three components, r
 
 ## Updating
 
-Run `git pull --ff-only` in the repository. If you use the CLI, rebuild it with `cargo install --locked --path .` because the theme files are bundled in the executable. Then open `evn settings` and press `a` to update installed copies.
+**Theme:** open `/manage`. Installed components are checked by default. Change the selection with Space or the mouse, review the files and press Update selected (Enter), then `y`. If you also select new components, Apply selected updates checked copies and installs new ones. Updates use bundled resources and saved preferences. Manual edits and symlinks block updates. If an update fails, `evn` attempts to restore previous copies.
+
+**Repository:** run `evn` inside the Evernight clone or set `EVN_REPO` to its path. In `/settings`, jump to Updates (End), click Update repository, check the path and confirm (`y`). This runs `git pull --ff-only` on a clean `main` branch with `origin` pointing to `Gu4rDe/evernight-theme`.
+
+Auto-update defaults to off. Enable it and press `s` to save the clone path. Each interactive launch updates this repository in the background. Noninteractive commands skip auto-update. To bundle new resources after pulling source changes, rebuild the CLI from the clone (`cargo install --locked --path .`), then update the theme in `/manage`.
+
+**GitHub Releases:** `evn update --online --check` looks for a newer `vX.Y.Z` release for this platform. `evn update --online` runs a temporary copy of that release to update the theme. `evn update --self-update` replaces only the running executable. To upgrade both, upgrade the CLI first, then run `evn update`. Requires `curl`, either `shasum` or `sha256sum`, and a release binary named `evernight-<os>-<arch>` (e.g. `evernight-linux-x86_64`) with a SHA-256 digest in GitHub’s API.
 
 If you used the scripts, rerun `./install.sh` with your original flags. Include `--symlink` to keep links. **Installing with `evn install` replaces managed symlinks with copies.**
 
@@ -172,6 +181,6 @@ If `/manage` shows **“! Check installation”**, run `evn status`. For a local
 | Interface | Background | Text | Rose accent |
 | --- | --- | --- | --- |
 | [Ghostty](ghostty/themes/Evernight) and [Starship](starship.toml) | `#1C1C20` | `#FDE1D3` | `#EB8EAA` |
-| [OpenCode](opencode/themes/evernight.json) | `#0D0C11` | `#C1B3AF` | `#C18599` |
+| [OpenCode](opencode/themes/evernight.json) | `#100F14` | `#D4CED3` | `#C88BA7` |
 
 [Changelog](CHANGELOG.md) · [Local checks](README_AI.md) · [MIT license](LICENSE)

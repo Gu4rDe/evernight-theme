@@ -9,6 +9,7 @@ mod opencode;
 mod portrait;
 mod theme;
 mod ui;
+mod update;
 
 #[derive(Parser)]
 #[command(version, about = "Evernight · Ghostty, Starship & OpenCode")]
@@ -21,6 +22,8 @@ struct Cli {
 enum Action {
     /// Install copies of the configured theme
     Install(Options),
+    /// Refresh managed copies without installing new components
+    Update(update::Args),
     /// Restore original files
     Uninstall(Options),
     /// Check installed files
@@ -68,6 +71,7 @@ pub fn run() -> Result<()> {
     let cfg = theme::Config::load(&path)?;
     let remove = matches!(action, Some(Action::Uninstall(_)));
     match action {
+        Some(Action::Update(args)) => update::run(&cfg, args)?,
         Some(Action::Install(opts) | Action::Uninstall(opts)) => {
             let plan = cfg.manage(remove, &opts, true)?;
             if opts.dry_run {

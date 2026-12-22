@@ -2,9 +2,8 @@ import { readFileSync } from "node:fs"
 import { Plugin } from "@opencode/plugin/tui"
 import { NativeImage, type OptimizedBuffer } from "@opentui/core"
 import { frameCount, frameMs, height as frameHeight, unpack, width as frameWidth } from "./animation"
-import { blendBase, composition, crop, emptyRegions } from "./layout"
+import { baseColor as background, blendBase, composition, crop, emptyRegions } from "./layout"
 
-const background = 0x0d0c11
 const artwork = new URL("../../../assets/evernight-concept.png", import.meta.url)
 const animation = new URL("../../../assets/evernight-frames.bin", import.meta.url)
 
@@ -133,7 +132,7 @@ export default Plugin.define({
         const grid = samples
         buffer.withBuffers(cells => blendBase(cells, background, grid))
         // OpenTUI transmits the full source per placement even for a crop.
-        // Extract disjoint pieces to bound traffic to one scene per frame.
+        // Keep one neighbouring pixel for Kitty's linear filtering at tile edges.
         const used = new Set<string>()
         for (const { x, y, width: w, height: h } of regions) {
           const left = Math.round(view.width * x / width)
@@ -141,14 +140,20 @@ export default Plugin.define({
           const sw = Math.round(view.width * (x + w) / width) - left
           const sh = Math.round(view.height * (y + h) / height) - top
           if (!sw || !sh) continue
-          const id = `${view.left + left}:${view.top + top}:${sw}:${sh}`
+          const sx = view.left + left, sy = view.top + top
+          const dx = Number(sx > 0), dy = Number(sy > 0)
+          const id = `${sx}:${sy}:${sw}:${sh}`
           used.add(id)
           let tile = tiles.get(id)
           if (!tile) {
-            tile = image.extract({ left: view.left + left, top: view.top + top, width: sw, height: sh })
+            tile = image.extract({
+              left: sx - dx, top: sy - dy,
+              width: sw + dx + Number(sx + sw < image.width),
+              height: sh + dy + Number(sy + sh < image.height),
+            })
             tiles.set(id, tile)
           }
-          buffer.drawImage(tile, x, y, w, h, sw, sh, 0, 0, sw, sh, "kitty")
+          buffer.drawImage(tile, x, y, w, h, tile.width, tile.height, dx, dy, sw, sh, "kitty")
         }
         for (const [id, tile] of tiles) {
           if (used.has(id)) continue

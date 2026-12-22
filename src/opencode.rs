@@ -105,6 +105,15 @@ pub fn installed(path: &Path) -> Result<bool> {
     Ok(previous(path)?.is_some_and(|s| s.plugin.is_some()))
 }
 
+// A plain theme installation also works without a readable CLI config.
+pub fn active(path: &Path) -> bool {
+    read(path)
+        .ok()
+        .flatten()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|data| data["theme"]["name"] == "evernight")
+}
+
 fn entry(prefs: &Preferences) -> Result<Value> {
     let path = crate::config_home()?.join("evernight/live/opencode/plugins/evernight");
     let mut url = String::from("file://");

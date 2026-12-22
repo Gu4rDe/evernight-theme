@@ -22,6 +22,7 @@ pub enum PathStyle {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub auto_update_repo: Option<std::path::PathBuf>,
     pub opencode: crate::opencode::Preferences,
     pub ru: bool,
     pub animation: bool,
@@ -52,6 +53,7 @@ impl Default for Config {
             .find(|v| !v.is_empty())
             .unwrap_or_default();
         Self {
+            auto_update_repo: None,
             opencode: Default::default(),
             ru: locale.starts_with("ru"),
             animation: true,
@@ -216,6 +218,7 @@ fi
         let data = self.run_installer("inventory", &Options::default(), true, false)?;
         let has = |name: &str| data.lines().any(|line| line == name);
         Ok(Inventory {
+            active: crate::opencode::active(&crate::config_home()?.join("opencode/cli.json")),
             live: has("opencode")
                 && crate::opencode::installed(&crate::config_home()?.join("opencode/cli.json"))?,
             ghostty: has("ghostty"),
@@ -230,8 +233,23 @@ fi
         if !installed.ghostty && !installed.starship && !installed.opencode {
             return Ok(false);
         }
-        self.run_installer("update", &Options::default(), false, false)?;
+        let opts = Options::default();
+        let plan = self.update_plan(&opts)?;
+        self.apply_update(&opts, &plan)?;
         Ok(true)
+    }
+    pub fn update_plan(&self, opts: &Options) -> Result<String> {
+        self.run_installer("update", opts, true, true)
+    }
+    pub fn apply_update(&self, opts: &Options, plan: &str) -> Result<()> {
+        ensure!(
+            self.update_plan(opts)? == plan,
+            "Changes detected. Check again."
+        );
+        crate::update::transaction(plan, || {
+            self.run_installer("update", opts, false, false)?;
+            Ok(())
+        })
     }
     pub fn manage(&self, remove: bool, opts: &Options, dry: bool) -> Result<String> {
         self.run_installer(
@@ -379,6 +397,7 @@ fi
 }
 #[derive(Default, Clone, Copy, PartialEq)]
 pub struct Inventory {
+    pub active: bool,
     pub live: bool,
     pub opencode: bool,
     pub ghostty: bool,

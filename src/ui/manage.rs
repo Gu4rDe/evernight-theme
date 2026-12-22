@@ -47,6 +47,10 @@ pub(super) struct Manage {
     installed: Inventory,
     needs_check: [bool; 3],
     remove: bool,
+    other_selection: [bool; 3],
+    update: bool,
+    outdated: [bool; 3],
+    blocked: [bool; 3],
     ghostty: bool,
     starship: bool,
     opencode: bool,
@@ -92,11 +96,9 @@ impl Layout {
 impl Manage {
     pub(super) fn new(cfg: &Config, remove: bool) -> Result<Self> {
         let installed = cfg.inventory()?;
-        let mut screen = Self::from_inventory(
-            installed,
-            remove || (installed.ghostty && installed.starship && installed.opencode),
-        );
+        let mut screen = Self::from_inventory(installed, remove);
         screen.check_installation(cfg)?;
+        screen.check_updates(cfg);
         screen.refresh(cfg);
         Ok(screen)
     }
@@ -113,12 +115,15 @@ impl Manage {
 
     fn from_inventory(installed: Inventory, remove: bool) -> Self {
         let remove = remove && (installed.ghostty || installed.starship || installed.opencode);
+        let existing = installed.ghostty || installed.starship || installed.opencode;
         let mut screen = Self {
             installed,
             remove,
-            ghostty: installed.ghostty == remove,
-            starship: installed.starship == remove,
-            opencode: installed.opencode == remove,
+            other_selection: [installed.ghostty, installed.starship, installed.opencode],
+            activate: installed.active,
+            ghostty: !existing || installed.ghostty,
+            starship: !existing || installed.starship,
+            opencode: !existing || installed.opencode,
             live: installed.live,
             zsh: if installed.bash != installed.zsh {
                 installed.zsh
@@ -147,9 +152,16 @@ impl Manage {
 
     fn enabled(&self, field: u16) -> bool {
         match field {
-            0 => self.installed.ghostty == self.remove,
-            1 => self.installed.starship == self.remove,
-            2 => self.starship && (!self.remove || (self.installed.bash && self.installed.zsh)),
+            0 => !self.remove || self.installed.ghostty,
+            1 => !self.remove || self.installed.starship,
+            2 => {
+                self.starship
+                    && if self.remove {
+                        self.installed.bash && self.installed.zsh
+                    } else {
+                        !self.installed.starship
+                    }
+            }
             3 => !self.remove || self.installed.opencode,
             4 => self.opencode && !self.remove,
             5 => self.opencode && !self.remove && !self.installed.live,
@@ -164,7 +176,7 @@ impl Manage {
             ghostty: self.ghostty,
             starship: self.starship,
             opencode: self.opencode,
-            activate: self.opencode && !self.remove && self.activate,
+            activate: self.opencode && !self.remove && self.activate && !self.installed.active,
             live: self.opencode && !self.remove && self.live,
             shell: self
                 .starship
@@ -173,16 +185,99 @@ impl Manage {
         }
     }
 
+    fn switch(&mut self, remove: bool, cfg: &Config) {
+        if self.remove == remove {
+            return;
+        }
+        self.remove = remove;
+        std::mem::swap(&mut self.ghostty, &mut self.other_selection[0]);
+        std::mem::swap(&mut self.starship, &mut self.other_selection[1]);
+        std::mem::swap(&mut self.opencode, &mut self.other_selection[2]);
+        self.field = 7;
+        self.refresh(cfg);
+    }
+
+    fn check_updates(&mut self, cfg: &Config) {
+        for (i, installed) in [
+            self.installed.ghostty,
+            self.installed.starship,
+            self.installed.opencode,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if !installed {
+                continue;
+            }
+            let opts = Options {
+                ghostty: i == 0,
+                starship: i == 1,
+                opencode: i == 2,
+                ..Default::default()
+            };
+            match cfg.update_plan(&opts) {
+                Ok(plan) => {
+                    self.outdated[i] = crate::update::changes(&plan).next().is_some();
+                }
+                Err(_) => self.blocked[i] = true,
+            }
+        }
+    }
+
+    // A new component needs installation; existing copies must go through
+    // update so we never rewrite shell startup files or convert symlinks.
+    fn selections(&self) -> (Option<Options>, Option<Options>) {
+        let mut install = self.options();
+        if self.remove {
+            return (None, Some(install));
+        }
+        let update = Options {
+            ghostty: self.ghostty && self.installed.ghostty,
+            starship: self.starship && self.installed.starship,
+            opencode: self.opencode
+                && self.installed.opencode
+                && !install.activate
+                && (!self.live || self.installed.live),
+            ..Default::default()
+        };
+        install.ghostty &= !update.ghostty;
+        install.starship &= !update.starship;
+        install.opencode &= !update.opencode;
+        if !install.opencode {
+            install.live = false;
+        }
+        if !install.starship {
+            install.shell = None;
+        }
+        let selected = |o: Options| (o.ghostty || o.starship || o.opencode).then_some(o);
+        (selected(update), selected(install))
+    }
+
+    fn preview(&self, cfg: &Config) -> Result<(String, String)> {
+        let (update, install) = self.selections();
+        let updates = update
+            .map(|o| cfg.update_plan(&o))
+            .transpose()?
+            .unwrap_or_default();
+        let installs = install
+            .map(|o| cfg.plan(self.remove, &o))
+            .transpose()?
+            .unwrap_or_default();
+        Ok((updates, installs))
+    }
+
     fn refresh(&mut self, cfg: &Config) {
         self.scroll = 0;
         self.plan.clear();
         self.error = None;
+        let (updates, installs) = self.selections();
+        self.update = updates.is_some() && installs.is_none();
         if !self.starship && !self.ghostty && !self.opencode {
             self.error = Some(cfg.tr("Выбери компонент", "Select a component").into());
             return;
         }
-        match cfg.plan(self.remove, &self.options()) {
-            Ok(plan) => self.plan = plan,
+        match self.preview(cfg) {
+            Ok((updates, installs)) => self.plan = updates + &installs,
             Err(e) => self.error = Some(e.to_string()),
         }
     }
@@ -204,16 +299,22 @@ impl Manage {
     }
 
     fn apply(&self, cfg: &Config) -> Result<()> {
-        let opts = self.options();
+        let (updates, installs) = self.preview(cfg)?;
+        let (update, install) = self.selections();
         anyhow::ensure!(
-            cfg.inventory()? == self.installed && cfg.plan(self.remove, &opts)? == self.plan,
+            cfg.inventory()? == self.installed && format!("{updates}{installs}") == self.plan,
             "{}",
             cfg.tr(
                 "Список изменений устарел. Открой /manage заново.",
                 "Changes detected. Reopen /manage."
             )
         );
-        cfg.manage(self.remove, &opts, false)?;
+        if let Some(opts) = update {
+            cfg.apply_update(&opts, &updates)?;
+        }
+        if let Some(opts) = install {
+            cfg.manage(self.remove, &opts, false)?;
+        }
         Ok(())
     }
 
@@ -246,12 +347,9 @@ impl Manage {
             }
             _ if self.stage != Stage::Edit => (),
             Key::Tab if self.partial() => {
-                let checks = self.needs_check;
-                *self = Self::from_inventory(self.installed, !self.remove);
-                self.needs_check = checks;
-                self.field = 7;
-                self.refresh(cfg);
+                self.switch(!self.remove, cfg);
             }
+            Key::Char(ch @ ('i' | 'd')) if self.partial() => self.switch(ch == 'd', cfg),
             Key::Up | Key::Down => {
                 let step = if key == Key::Up { 7 } else { 1 };
                 loop {
@@ -263,6 +361,12 @@ impl Manage {
             }
             Key::Enter => {
                 self.refresh(cfg);
+                if self.update
+                    && self.error.is_none()
+                    && crate::update::changes(&self.plan).next().is_none()
+                {
+                    return false;
+                }
                 if self.error.is_none() {
                     self.yes_selected = false;
                     self.stage = Stage::Confirm;
@@ -286,8 +390,16 @@ impl Manage {
                     4 => self.activate = !self.activate,
                     5 => self.live = !self.live,
                     6 if key == Key::Char(' ') => return self.key(Key::Enter, cfg),
-                    7 if key == Key::Char(' ') || (key == Key::Right) != self.remove => {
-                        return self.key(Key::Tab, cfg)
+                    7 => {
+                        self.switch(
+                            if key == Key::Char(' ') {
+                                !self.remove
+                            } else {
+                                key == Key::Right
+                            },
+                            cfg,
+                        );
+                        return false;
                     }
                     _ => return false,
                 }
@@ -311,15 +423,13 @@ impl Manage {
         }
         if self.stage == Stage::Edit && m.row == l.first - 1 && self.partial() {
             let start = l.x + (l.width - 32) / 2;
-            let remove = match m.column.checked_sub(start)? {
-                0..=13 => false,
-                18..=31 => true,
-                _ => return None,
+            return match m.column.checked_sub(start)? {
+                0..=13 => Some(Key::Char('i')),
+                18..=31 => Some(Key::Char('d')),
+                _ => None,
             };
-            self.field = 7;
-            return (remove != self.remove).then_some(Key::Tab);
         }
-        if m.row == l.button && m.column.abs_diff(w / 2) <= 9 {
+        if m.row == l.button && m.column.abs_diff(w / 2) <= 12 {
             return (self.stage != Stage::Confirm).then_some(Key::Enter);
         }
         if self.stage == Stage::Confirm && m.row == l.hint {
@@ -355,7 +465,12 @@ impl Manage {
                 add(line, ALERT);
             }
         } else if self.stage == Stage::Done {
-            if self.opencode && !self.remove {
+            if self.update {
+                add(
+                    tr("Обновлены выбранные копии.", "Selected copies updated."),
+                    GREEN,
+                );
+            } else if self.opencode && !self.remove {
                 add(
                     if self.activate {
                         tr(
@@ -383,6 +498,9 @@ impl Manage {
                 let Some((kind, path)) = record.split_once('\t') else {
                     continue;
                 };
+                if self.update && kind == "same" {
+                    continue;
+                }
                 let (label, color) = match kind {
                     "activate" => (tr("~ Активировать", "~ Activate"), ROSE),
                     "live" => (tr("+ Живой фон", "+ Live background"), GREEN),
@@ -403,7 +521,16 @@ impl Manage {
                 );
             }
             add(
-                if self.remove {
+                if self.update {
+                    if crate::update::changes(&self.plan).next().is_none() {
+                        tr("Всё актуально", "Up to date")
+                    } else {
+                        tr(
+                            "Источник: встроенные файлы evn",
+                            "Source: files bundled with evn",
+                        )
+                    }
+                } else if self.remove {
                     tr(
                         "Настройки Evernight сохранятся.",
                         "Evernight preferences will be kept.",
@@ -427,7 +554,9 @@ impl Manage {
         let edit = self.stage == Stage::Edit;
         let done = self.stage == Stage::Done;
         if a.height >= 16 || done {
-            let title = if done && self.remove {
+            let title = if done && self.update {
+                tr("✓ Обновление завершено", "✓ Update complete")
+            } else if done && self.remove {
                 tr("✓ Удаление завершено", "✓ Removal complete")
             } else if done {
                 tr("✓ Установка завершена", "✓ Installation complete")
@@ -458,11 +587,7 @@ impl Manage {
         };
         let tabs = Line::from(vec![
             tab(tr("Установить", "Install"), false),
-            if self.partial() {
-                " ←→ ".fg(ROSE)
-            } else {
-                "    ".fg(DIM)
-            },
+            "    ".fg(DIM),
             tab(tr("Удалить", "Remove"), true),
         ]);
         if !done {
@@ -471,7 +596,7 @@ impl Manage {
                 Rect::new(l.x + (l.width - 32) / 2, l.first - 1, 32, 1),
             );
         }
-        let shell = if !self.starship {
+        let shell = if !self.starship || (!self.remove && self.installed.starship) {
             "—"
         } else if self.zsh {
             "Zsh"
@@ -540,15 +665,28 @@ impl Manage {
                         _ => (self.installed.opencode, self.opencode, 2),
                     };
                     let changed = done && checked;
-                    if installed && !changed && self.needs_check[index] {
+                    let problem = if !self.remove {
+                        self.blocked[index]
+                    } else {
+                        self.needs_check[index]
+                    };
+                    if installed && !changed && problem {
                         tr("! Проверь установку", "! Check installation")
+                    } else if !self.remove && installed {
+                        if self.outdated[index] && !changed {
+                            tr("↑ Обновить", "↑ Update")
+                        } else {
+                            tr("✓ Актуально", "✓ Current")
+                        }
                     } else if (changed && !self.remove) || (installed && !changed) {
                         tr("Установлено", "Installed")
                     } else {
                         tr("Не установлено", "Not installed")
                     }
                 }
-                2 if self.starship => tr("Запуск Starship", "Starship initialization"),
+                2 if self.starship && (self.remove || !self.installed.starship) => {
+                    tr("Запуск Starship", "Starship initialization")
+                }
                 _ => "",
             };
             let mut line = Line::from(format!("{prefix} {label}")).fg(color);
@@ -589,8 +727,16 @@ impl Manage {
             Stage::Edit => (
                 if self.error.is_some() {
                     tr("Повторить", "Retry")
+                } else if self.update {
+                    if crate::update::changes(&self.plan).next().is_none() {
+                        tr("Всё актуально", "Up to date")
+                    } else {
+                        tr("Обновить выбранные", "Update selected")
+                    }
                 } else if self.remove {
                     tr("Удалить тему", "Remove theme")
+                } else if self.selections().0.is_some() {
+                    tr("Применить выбранное", "Apply selected")
                 } else {
                     tr("Установить тему", "Install theme")
                 },
@@ -619,6 +765,7 @@ impl Manage {
             ),
             Stage::Confirm => (tr("Применить изменения?", "Apply changes?"), ""),
             Stage::Applying if self.remove => (tr("Удаление…", "Removing…"), ""),
+            Stage::Applying if self.update => (tr("Обновление…", "Updating…"), ""),
             Stage::Applying => (tr("Установка…", "Installing…"), ""),
             Stage::Done => (
                 tr("В главное меню", "Main menu"),
@@ -687,6 +834,7 @@ mod tests {
             for opencode in [true, false] {
                 for starship in [true, false] {
                     let installed = Inventory {
+                        active: false,
                         live: false,
                         opencode,
                         ghostty,
@@ -697,13 +845,13 @@ mod tests {
                     for requested in [true, false] {
                         let mut screen = Manage::from_inventory(installed, requested);
                         assert_eq!(screen.partial(), ghostty || starship || opencode);
-                        assert_eq!(screen.options().opencode, opencode == screen.remove);
+                        assert_eq!(screen.options().opencode, opencode || !screen.partial());
                         assert_eq!(
                             screen.remove,
                             requested && (ghostty || starship || opencode)
                         );
-                        assert_eq!(screen.ghostty, ghostty == screen.remove);
-                        assert_eq!(screen.starship, starship == screen.remove);
+                        assert_eq!(screen.ghostty, ghostty || !screen.partial());
+                        assert_eq!(screen.starship, starship || !screen.partial());
                         if screen.remove && screen.starship {
                             assert_eq!(screen.options().shell.as_deref(), Some("zsh"));
                         }
@@ -714,6 +862,79 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn tab_preserves_activation_and_live_draft() {
+        let cfg = Config::default();
+        let mut screen = Manage::from_inventory(
+            Inventory {
+                opencode: true,
+                active: true,
+                ..Default::default()
+            },
+            false,
+        );
+        assert!(screen.activate);
+        assert!(screen.selections().1.is_none());
+        screen.live = true;
+        screen.ghostty = true;
+        screen.key(Key::Tab, &cfg);
+        assert!(screen.remove && !screen.ghostty);
+        assert!(!screen.options().activate && !screen.options().live);
+        screen.key(Key::Tab, &cfg);
+        assert!(screen.ghostty && screen.activate && screen.live);
+        screen.installed.active = false;
+        screen.key(Key::Tab, &cfg);
+        screen.key(Key::Tab, &cfg);
+        assert!(screen.options().activate && screen.options().live);
+    }
+
+    #[test]
+    fn bottom_action_updates_only_checked_copies() {
+        for w in [40, 80] {
+            let mut screen = Manage::from_inventory(
+                Inventory {
+                    opencode: true,
+                    live: true,
+                    ..Default::default()
+                },
+                false,
+            );
+            let click = MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: w / 2,
+                row: Layout::new(w, 22).first - 1,
+                modifiers: KeyModifiers::NONE,
+            };
+            assert_eq!(screen.mouse(click, w, 22), None);
+            assert_eq!(
+                screen.mouse(
+                    MouseEvent {
+                        row: Layout::new(w, 22).button,
+                        ..click
+                    },
+                    w,
+                    22
+                ),
+                Some(Key::Enter)
+            );
+            assert!(screen.enabled(3));
+            let (update, install) = screen.selections();
+            let update = update.unwrap();
+            assert!(update.opencode && !update.live && !update.activate && install.is_none());
+            screen.ghostty = true;
+            let (update, install) = screen.selections();
+            assert!(update.unwrap().opencode && install.unwrap().ghostty);
+            screen.opencode = false;
+            assert!(screen.selections().0.is_none());
+            screen.installed.ghostty = true;
+            screen.installed.starship = true;
+            screen.opencode = true;
+            let (update, install) = screen.selections();
+            let update = update.unwrap();
+            assert!(update.opencode && update.ghostty && !update.starship && install.is_none());
         }
     }
 
