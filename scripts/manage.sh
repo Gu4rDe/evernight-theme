@@ -74,7 +74,7 @@ preview() {
             else kind=remove
             fi
         elif [[ $1 == same ]]; then kind=same
-        elif [[ -L $2 ]]; then kind=link
+        elif [[ -L $2 ]]; then kind='link'
         elif exists "$2"; then kind=update
         fi
         printf '%s\t%s\0' "$kind" "$2"
@@ -205,6 +205,22 @@ run() {
             die "Use evn uninstall --opencode to restore the previous OpenCode theme first"
         fi
         manage "$root/opencode/themes/evernight.json" "$theme"
+        if [[ ${EVERNIGHT_LIVE:-0} == 1 ]]; then
+            local live=$config/evernight/live
+            local file dir
+            for dir in "$config/evernight" "$live" "$live/assets" "$live/opencode" \
+                       "$live/opencode/plugins" "$live/opencode/plugins/evernight"; do
+                [[ ! -L $dir && ( ! -e $dir || -d $dir ) ]] || die "Inspect $dir"
+            done
+            for file in assets/evernight-concept.png assets/evernight-frames.bin \
+                        opencode/plugins/evernight/{layout.ts,animation.ts,tui.ts,package.json}; do
+                manage "$root/$file" "$live/$file"
+            done
+            if [[ $action == uninstall && $apply == 1 ]]; then
+                rmdir "$live/opencode/plugins/evernight" "$live/opencode/plugins" \
+                      "$live/opencode" "$live/assets" "$live" 2>/dev/null || :
+            fi
+        fi
     fi
 }
 

@@ -51,6 +51,7 @@ pub(super) struct Manage {
     starship: bool,
     opencode: bool,
     activate: bool,
+    live: bool,
     zsh: bool,
     field: u16,
     stage: Stage,
@@ -78,7 +79,7 @@ impl Layout {
             x: (w - width) / 2,
             width,
             first,
-            list: first + 5 + u16::from(h >= 16) + u16::from(h >= 22),
+            list: first + 6 + u16::from(h >= 16) + u16::from(h >= 22),
             button: h - 3 - u16::from(h >= 16) - u16::from(h >= 22),
             hint: h - 2 - u16::from(h >= 16),
         }
@@ -90,7 +91,11 @@ impl Layout {
 
 impl Manage {
     pub(super) fn new(cfg: &Config, remove: bool) -> Result<Self> {
-        let mut screen = Self::from_inventory(cfg.inventory()?, remove);
+        let installed = cfg.inventory()?;
+        let mut screen = Self::from_inventory(
+            installed,
+            remove || (installed.ghostty && installed.starship && installed.opencode),
+        );
         screen.check_installation(cfg)?;
         screen.refresh(cfg);
         Ok(screen)
@@ -107,14 +112,14 @@ impl Manage {
     }
 
     fn from_inventory(installed: Inventory, remove: bool) -> Self {
-        let remove = (installed.ghostty && installed.starship && installed.opencode)
-            || (remove && (installed.ghostty || installed.starship || installed.opencode));
+        let remove = remove && (installed.ghostty || installed.starship || installed.opencode);
         let mut screen = Self {
             installed,
             remove,
             ghostty: installed.ghostty == remove,
             starship: installed.starship == remove,
             opencode: installed.opencode == remove,
+            live: installed.live,
             zsh: if installed.bash != installed.zsh {
                 installed.zsh
             } else {
@@ -137,8 +142,7 @@ impl Manage {
     }
 
     fn partial(&self) -> bool {
-        self.installed.ghostty != self.installed.starship
-            || self.installed.ghostty != self.installed.opencode
+        self.installed.ghostty || self.installed.starship || self.installed.opencode
     }
 
     fn enabled(&self, field: u16) -> bool {
@@ -146,10 +150,11 @@ impl Manage {
             0 => self.installed.ghostty == self.remove,
             1 => self.installed.starship == self.remove,
             2 => self.starship && (!self.remove || (self.installed.bash && self.installed.zsh)),
-            3 => self.installed.opencode == self.remove,
+            3 => !self.remove || self.installed.opencode,
             4 => self.opencode && !self.remove,
-            5 => true,
-            6 => self.partial(),
+            5 => self.opencode && !self.remove && !self.installed.live,
+            6 => true,
+            7 => self.partial(),
             _ => false,
         }
     }
@@ -160,6 +165,7 @@ impl Manage {
             starship: self.starship,
             opencode: self.opencode,
             activate: self.opencode && !self.remove && self.activate,
+            live: self.opencode && !self.remove && self.live,
             shell: self
                 .starship
                 .then(|| if self.zsh { "zsh" } else { "bash" }.into()),
@@ -243,13 +249,13 @@ impl Manage {
                 let checks = self.needs_check;
                 *self = Self::from_inventory(self.installed, !self.remove);
                 self.needs_check = checks;
-                self.field = 6;
+                self.field = 7;
                 self.refresh(cfg);
             }
             Key::Up | Key::Down => {
-                let step = if key == Key::Up { 6 } else { 1 };
+                let step = if key == Key::Up { 7 } else { 1 };
                 loop {
-                    self.field = (self.field + step) % 7;
+                    self.field = (self.field + step) % 8;
                     if self.enabled(self.field) {
                         break;
                     }
@@ -278,8 +284,9 @@ impl Manage {
                     }
                     3 => self.opencode = !self.opencode,
                     4 => self.activate = !self.activate,
-                    5 if key == Key::Char(' ') => return self.key(Key::Enter, cfg),
-                    6 if key == Key::Char(' ') || (key == Key::Right) != self.remove => {
+                    5 => self.live = !self.live,
+                    6 if key == Key::Char(' ') => return self.key(Key::Enter, cfg),
+                    7 if key == Key::Char(' ') || (key == Key::Right) != self.remove => {
                         return self.key(Key::Tab, cfg)
                     }
                     _ => return false,
@@ -309,7 +316,7 @@ impl Manage {
                 18..=31 => true,
                 _ => return None,
             };
-            self.field = 6;
+            self.field = 7;
             return (remove != self.remove).then_some(Key::Tab);
         }
         if m.row == l.button && m.column.abs_diff(w / 2) <= 9 {
@@ -323,7 +330,7 @@ impl Manage {
                 _ => None,
             };
         }
-        if self.stage == Stage::Edit && (l.first..l.first + 5).contains(&m.row) {
+        if self.stage == Stage::Edit && (l.first..l.first + 6).contains(&m.row) {
             let field = m.row - l.first;
             if self.enabled(field) {
                 self.field = field;
@@ -378,6 +385,8 @@ impl Manage {
                 };
                 let (label, color) = match kind {
                     "activate" => (tr("~ Активировать", "~ Activate"), ROSE),
+                    "live" => (tr("+ Живой фон", "+ Live background"), GREEN),
+                    "remove-live" => (tr("− Живой фон", "− Live background"), ALERT),
                     "restore-theme" => (tr("↶ Вернуть тему", "↶ Restore theme"), GREEN),
                     "restore" => (tr("↶ Вернуть", "↶ Restore"), GREEN),
                     "remove" => (tr("− Удалить", "− Remove"), ALERT),
@@ -436,7 +445,7 @@ impl Manage {
         let tab = |label: &str, remove: bool| {
             let label = format!("[ {label:^10} ]");
             if remove == self.remove {
-                if edit && self.field == 6 {
+                if edit && self.field == 7 {
                     label.fg(CREAM).bg(RED).bold()
                 } else {
                     label.fg(ROSE).bold()
@@ -479,10 +488,11 @@ impl Manage {
             }
         };
         let option = |field, name: &str, value: &str| {
+            let branch = if field == 4 { "├" } else { "└" };
             if edit && self.enabled(field) {
-                format!("  └ {name:<13} ‹ {value} ›")
+                format!("  {branch} {name:<13} ‹ {value} ›")
             } else {
-                format!("  └ {name:<13}   {value}")
+                format!("  {branch} {name:<13}   {value}")
             }
         };
         let activate = if !self.enabled(4) {
@@ -498,6 +508,19 @@ impl Manage {
             option(2, tr("Оболочка", "Shell"), shell),
             format!("{} OpenCode", mark(self.opencode)),
             option(4, tr("Активировать", "Activate"), activate),
+            option(
+                5,
+                tr("Живой фон", "Live background"),
+                if self.installed.live && !(done && self.remove && self.opencode) {
+                    tr("Установлено", "Installed")
+                } else if !self.enabled(5) {
+                    "—"
+                } else if self.live {
+                    tr("Да", "Yes")
+                } else {
+                    tr("Нет", "No")
+                },
+            ),
         ];
         for (i, label) in labels.into_iter().enumerate() {
             let selected = edit && self.field == i as u16;
@@ -519,7 +542,7 @@ impl Manage {
                     let changed = done && checked;
                     if installed && !changed && self.needs_check[index] {
                         tr("! Проверь установку", "! Check installation")
-                    } else if installed != changed {
+                    } else if (changed && !self.remove) || (installed && !changed) {
                         tr("Установлено", "Installed")
                     } else {
                         tr("Не установлено", "Not installed")
@@ -602,7 +625,7 @@ impl Manage {
                 tr("✓ Готово · Enter Назад", "✓ Done · Enter Back"),
             ),
         };
-        let active = !edit || self.field == 5;
+        let active = !edit || self.field == 6;
         let title = if self.stage == Stage::Confirm {
             button.to_string()
         } else {
@@ -664,6 +687,7 @@ mod tests {
             for opencode in [true, false] {
                 for starship in [true, false] {
                     let installed = Inventory {
+                        live: false,
                         opencode,
                         ghostty,
                         starship,
@@ -672,15 +696,11 @@ mod tests {
                     };
                     for requested in [true, false] {
                         let mut screen = Manage::from_inventory(installed, requested);
-                        assert_eq!(screen.partial(), ghostty != starship || ghostty != opencode);
+                        assert_eq!(screen.partial(), ghostty || starship || opencode);
                         assert_eq!(screen.options().opencode, opencode == screen.remove);
                         assert_eq!(
                             screen.remove,
-                            if ghostty == starship && ghostty == opencode {
-                                ghostty
-                            } else {
-                                requested
-                            }
+                            requested && (ghostty || starship || opencode)
                         );
                         assert_eq!(screen.ghostty, ghostty == screen.remove);
                         assert_eq!(screen.starship, starship == screen.remove);

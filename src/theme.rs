@@ -22,6 +22,7 @@ pub enum PathStyle {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub opencode: crate::opencode::Preferences,
     pub ru: bool,
     pub animation: bool,
     pub hd: bool,
@@ -51,6 +52,7 @@ impl Default for Config {
             .find(|v| !v.is_empty())
             .unwrap_or_default();
         Self {
+            opencode: Default::default(),
             ru: locale.starts_with("ru"),
             animation: true,
             hd: true,
@@ -90,6 +92,8 @@ impl Config {
         let c: Self = toml::from_str(&fs::read_to_string(path)?)?;
         ensure!(
             c.cursor < 3
+                && c.opencode.fps <= 12
+                && (10..=100).contains(&c.opencode.brightness)
                 && c.scale <= 6
                 && c.fps <= 10
                 && (20..=100).contains(&c.opacity)
@@ -212,6 +216,8 @@ fi
         let data = self.run_installer("inventory", &Options::default(), true, false)?;
         let has = |name: &str| data.lines().any(|line| line == name);
         Ok(Inventory {
+            live: has("opencode")
+                && crate::opencode::installed(&crate::config_home()?.join("opencode/cli.json"))?,
             ghostty: has("ghostty"),
             opencode: has("opencode"),
             starship: has("starship") || has("bash") || has("zsh"),
@@ -247,18 +253,29 @@ fi
         let opencode = opts.opencode || (!opts.ghostty && !opts.starship);
         let remove = action == "uninstall";
         ensure!(
+            !opts.live || (opts.opencode && action == "install"),
+            "--live requires install --opencode"
+        );
+        ensure!(
             !opts.activate || (opencode && action == "install"),
             "--activate requires an OpenCode installation"
         );
         let cli = crate::config_home()?.join("opencode/cli.json");
-        let select = opencode && (remove || opts.activate);
+        let installed = opencode && action != "inventory" && crate::opencode::installed(&cli)?;
+        let live = opts.live || (installed && (remove || action == "update"));
+        let prefs = live.then_some(&self.opencode);
+        let select = opencode && (remove || opts.activate || live);
         let change = if select {
-            crate::opencode::selection(&cli, remove, false)?
+            crate::opencode::selection(&cli, remove, opts.activate, prefs, false)?
         } else {
             None
         };
         let tmp = self.bundle()?;
+        if live {
+            crate::opencode::bundle(tmp.path())?;
+        }
         let mut cmd = Command::new("bash");
+        cmd.env("EVERNIGHT_LIVE", if live { "1" } else { "0" });
         cmd.env("EVERNIGHT_CLI", "1");
         cmd.env("EVERNIGHT_PLAN", if plan { "1" } else { "0" });
         cmd.arg(tmp.path().join("scripts/manage.sh"))
@@ -295,19 +312,26 @@ fi
         let mut message = output(&result);
         ensure!(result.status.success(), "{message}");
         if select && !dry {
-            crate::opencode::selection(&cli, remove, true)?;
+            crate::opencode::selection(&cli, remove, opts.activate, prefs, true)?;
         }
         if let Some(kind) = change {
             message.push_str(&format!("\n{kind} OpenCode: {}", cli.display()));
-        } else if opencode && action == "install" && !opts.activate && !dry {
+        }
+        if opencode && action == "install" && !opts.activate && !dry {
             message.push_str("\nOpenCode: /themes → evernight");
         }
         Ok(message)
     }
     pub fn checks(&self, shell: Option<&str>) -> Result<[Output; 3]> {
         let tmp = self.bundle()?;
+        let cli = crate::config_home()?.join("opencode/cli.json");
+        let live = crate::opencode::installed(&cli)?;
+        if live {
+            crate::opencode::bundle(tmp.path())?;
+        }
         let check = |flag: &str| {
             let mut cmd = Command::new("bash");
+            cmd.env("EVERNIGHT_LIVE", if live { "1" } else { "0" });
             cmd.arg(tmp.path().join("scripts/manage.sh"))
                 .args(["install", flag, "--check"]);
             if let Some(shell) = shell {
@@ -315,11 +339,23 @@ fi
             }
             cmd.output()
         };
-        Ok([
-            check("--ghostty")?,
-            check("--starship")?,
-            check("--opencode")?,
-        ])
+        let mut result = check("--opencode")?;
+        if live {
+            let change =
+                crate::opencode::selection(&cli, false, false, Some(&self.opencode), false)?;
+            if change.is_some() {
+                use std::os::unix::process::ExitStatusExt;
+                result.status = std::process::ExitStatus::from_raw(1 << 8);
+                result.stderr.extend_from_slice(
+                    b"Missing or outdated Evernight plugin settings in cli.json\n",
+                );
+            } else {
+                result
+                    .stdout
+                    .extend_from_slice(b"OpenCode --live: registered\n");
+            }
+        }
+        Ok([check("--ghostty")?, check("--starship")?, result])
     }
     pub fn status(&self) -> Result<(bool, String)> {
         let [ghostty, starship, opencode] = self.checks(None)?;
@@ -343,6 +379,7 @@ fi
 }
 #[derive(Default, Clone, Copy, PartialEq)]
 pub struct Inventory {
+    pub live: bool,
     pub opencode: bool,
     pub ghostty: bool,
     pub starship: bool,

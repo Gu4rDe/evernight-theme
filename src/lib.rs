@@ -42,6 +42,9 @@ struct Options {
     /// Select Evernight in OpenCode during installation
     #[arg(long)]
     activate: bool,
+    /// Install the optional OpenCode home background
+    #[arg(long, requires = "opencode")]
+    live: bool,
     #[arg(long)]
     dry_run: bool,
     #[arg(long, short)]

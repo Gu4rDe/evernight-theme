@@ -25,14 +25,14 @@ const ROSE: Color = Color::Rgb(235, 142, 170);
 const CREAM: Color = Color::Rgb(253, 225, 211);
 const DIM: Color = Color::Rgb(171, 148, 156);
 const RED: Color = Color::Rgb(143, 29, 45);
-const FIELD_COUNT: usize = 20;
+const FIELD_COUNT: usize = 27;
 const PATH_STYLES: [PathStyle; 4] = [
     PathStyle::Classic,
     PathStyle::Short,
     PathStyle::GitRoot,
     PathStyle::Hidden,
 ];
-const GROUPS: [usize; 4] = [0, 1, 7, 13];
+const GROUPS: [usize; 5] = [0, 1, 7, 13, 20];
 const SLIDE: Duration = Duration::from_millis(180);
 const FPS_LEFT: u16 = 15;
 const FPS_RIGHT: u16 = 7;
@@ -485,6 +485,16 @@ impl App {
             17 => c.time = !c.time,
             18 => c.duration = !c.duration,
             19 => c.seconds = step(c.seconds, 1, 60),
+            20 => c.opencode.enabled = !c.opencode.enabled,
+            21 => c.opencode.animation = !c.opencode.animation,
+            22 => c.opencode.fps = step(c.opencode.fps, 0, 12),
+            23 => {
+                c.opencode.brightness =
+                    (i16::from(c.opencode.brightness) + 5 * d).clamp(10, 100) as u8
+            }
+            24 => c.opencode.auto_layout = !c.opencode.auto_layout,
+            25 => c.opencode.pixel_perfect = !c.opencode.pixel_perfect,
+            26 => c.opencode.pause_on_blur = !c.opencode.pause_on_blur,
             _ => unreachable!(),
         }
     }
@@ -693,6 +703,37 @@ impl App {
                     (tr("Время", "Time"), switch(c.time)),
                     (tr("Длительность", "Duration"), switch(c.duration)),
                     (tr("Порог", "Threshold"), format!("{}s", c.seconds)),
+                    (
+                        tr("Живой фон", "Live background"),
+                        switch(c.opencode.enabled),
+                    ),
+                    (tr("Анимация", "Animation"), switch(c.opencode.animation)),
+                    (
+                        "FPS",
+                        if c.opencode.fps == 0 {
+                            tr("Исходный", "Original").into()
+                        } else {
+                            c.opencode.fps.to_string()
+                        },
+                    ),
+                    (
+                        tr("Яркость", "Brightness"),
+                        format!("{}%", c.opencode.brightness),
+                    ),
+                    (
+                        tr("Масштаб", "Layout"),
+                        if c.opencode.auto_layout {
+                            tr("Авто", "Auto")
+                        } else {
+                            tr("Обрезка", "Crop")
+                        }
+                        .into(),
+                    ),
+                    ("Pixel Perfect", switch(c.opencode.pixel_perfect)),
+                    (
+                        tr("Пауза без фокуса", "Pause on blur"),
+                        switch(c.opencode.pause_on_blur),
+                    ),
                 ];
                 let side = a.width >= 70;
                 let total = FIELD_COUNT + GROUPS.len();
@@ -779,7 +820,8 @@ impl App {
                             0 => tr("Интерфейс", "Interface"),
                             1..=6 => tr("Графика", "Graphics"),
                             7..=12 => "Ghostty",
-                            _ => "Starship",
+                            13..=19 => "Starship",
+                            _ => "OpenCode",
                         };
                         let rule = "─".repeat(list_width as usize - group.chars().count() - 4);
                         f.render_widget(

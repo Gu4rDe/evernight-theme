@@ -1,6 +1,100 @@
 use std::{fs, process::Command};
 
 #[test]
+fn live_cycle() {
+    use serde_json::{json, Value};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home with spaces");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_evn"))
+            .args(args)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("SHELL", "/bin/bash")
+            .output()
+            .unwrap()
+    };
+    let cli = home.join("opencode/cli.json");
+    let read = || serde_json::from_slice::<Value>(&fs::read(&cli).unwrap()).unwrap();
+    let live = home.join("evernight/live");
+    let frames = live.join("assets/evernight-frames.bin");
+    let theme = home.join("opencode/themes/evernight.json");
+    let install = ["install", "--opencode", "--activate", "--live", "-y"];
+    let remove = ["uninstall", "--opencode", "-y"];
+    assert!(!run(&["install", "--live", "-y"]).status.success());
+    assert!(!run(&["uninstall", "--opencode", "--live", "-y"])
+        .status
+        .success());
+    let dry = run(&["install", "--opencode", "--activate", "--live", "--dry-run"]);
+    assert!(dry.status.success());
+    assert!(String::from_utf8_lossy(&dry.stdout).contains("evernight-frames.bin"));
+    assert!(!home.exists());
+    assert!(run(&install).status.success());
+    assert!(read()["plugins"][0]["package"]
+        .as_str()
+        .unwrap()
+        .contains("home%20with%20spaces"));
+    assert_eq!(
+        fs::read(&frames).unwrap(),
+        include_bytes!("../assets/evernight-frames.bin").as_slice()
+    );
+    assert!(run(&remove).status.success());
+    assert!(!cli.exists() && !live.exists() && !theme.exists());
+
+    let old =
+        json!({"theme":{"name":"old"},"plugins":["other",{"package":"example","options":{"n":1}}]});
+    fs::write(&cli, old.to_string()).unwrap();
+    assert!(run(&["install", "--opencode", "-y"]).status.success());
+    assert_eq!(read(), old);
+    assert!(!live.exists());
+    fs::create_dir_all(frames.parent().unwrap()).unwrap();
+    fs::write(&frames, "previous").unwrap();
+    assert!(run(&["install", "--opencode", "--live", "-y"])
+        .status
+        .success());
+    assert_eq!(read()["theme"], old["theme"]);
+    assert!(run(&install).status.success());
+    assert!(run(&install).status.success());
+    assert_eq!(read()["plugins"].as_array().unwrap().len(), 3);
+    assert_eq!(read()["theme"]["name"], "evernight");
+    fs::write(
+        home.join("evernight/config.toml"),
+        "[opencode]\nbrightness=45\nfps=6\nanimation=false\n",
+    )
+    .unwrap();
+    assert!(run(&install).status.success());
+    let mut data = read();
+    assert_eq!(data["plugins"][2]["options"]["brightness"], 45);
+    assert_eq!(data["plugins"][2]["options"]["fps"], 6);
+    assert_eq!(data["plugins"][2]["options"]["animation"], false);
+    let status = run(&["status"]);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("OpenCode --live: registered"));
+    data["plugins"][2]["options"]["fps"] = json!(9);
+    fs::write(&cli, data.to_string()).unwrap();
+    assert!(!run(&remove).status.success());
+    assert!(frames.exists() && theme.exists());
+    data["plugins"][2]["options"]["fps"] = json!(6);
+    data["plugins"].as_array_mut().unwrap().push(json!("later"));
+    data["mouse"] = json!(false);
+    fs::write(&cli, data.to_string()).unwrap();
+    fs::write(&frames, b"edited").unwrap();
+    assert!(!run(&remove).status.success());
+    assert!(theme.exists());
+    fs::write(&frames, include_bytes!("../assets/evernight-frames.bin")).unwrap();
+    assert!(run(&["uninstall", "--opencode", "--dry-run"])
+        .status
+        .success());
+    assert_eq!(read(), data);
+    assert!(run(&remove).status.success());
+    assert_eq!(fs::read_to_string(&frames).unwrap(), "previous");
+    assert_eq!(
+        read(),
+        json!({"theme":{"name":"old"},"mouse":false,"plugins":["other",{"package":"example","options":{"n":1}},"later"]})
+    );
+    assert!(!cli.with_file_name("cli.json.evernight").exists());
+}
+
+#[test]
 fn full_cycle() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
